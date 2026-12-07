@@ -139,10 +139,10 @@ factions:
     always-hostile: false
     hunts-criminals: false
     gear:
-      helmet: golden_helmet protection=4 trim=redstone:vex
-      chestplate: diamond_chestplate protection=2 trim=redstone:vex
-      leggings: iron_leggings trim=amethyst:vex
-      boots: golden_boots protection=4 trim=amethyst:vex
+      helmet: netherite_helmet protection=3 trim=redstone:vex
+      chestplate: netherite_chestplate protection=3 trim=redstone:vex
+      leggings: netherite_leggings protection=3 trim=redstone:vex
+      boots: netherite_boots protection=3 trim=redstone:vex
       weapon: iron_axe sharpness=3
       offhand: ''
       axe: iron_axe sharpness=3
@@ -163,10 +163,10 @@ factions:
     always-hostile: true
     hunts-criminals: false
     gear:
-      helmet: diamond_helmet protection=3 trim=diamond:ward
-      chestplate: diamond_chestplate protection=3 trim=diamond:ward
-      leggings: diamond_leggings protection=3 trim=diamond:ward
-      boots: diamond_boots protection=3 soul_speed=3 trim=diamond:ward
+      helmet: netherite_helmet protection=3 trim=emerald:ward
+      chestplate: netherite_chestplate protection=3 trim=emerald:ward
+      leggings: netherite_leggings protection=3 trim=emerald:ward
+      boots: netherite_boots protection=3 soul_speed=3 trim=emerald:ward
       weapon: diamond_sword sharpness=3
       offhand: shield
       axe: diamond_axe
