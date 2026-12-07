@@ -1,0 +1,45 @@
+name: Build
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Build plugin
+        run: mvn -B -q package
+
+      - name: Real Paper 26.3 server (factions load, each faction's bot wins a test fight)
+        run: MC_VERSION=26.3 bash .github/smoke-test.sh
+
+      - name: Upload console
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: console
+          path: target/smoke/console.log
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(grep -m1 -oP '(?<=<version>)[^<]+' pom.xml)
+          TAG="v${VERSION}-build.${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" target/AI.jar \
+            --title "AI ${VERSION} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "AI ${VERSION} for Paper 26.3 (Java 25). Put AI.jar into plugins/ and restart. Built from ${GITHUB_SHA::7}." \
+            --target "$GITHUB_SHA" --latest

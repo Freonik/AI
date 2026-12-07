@@ -1,0 +1,52 @@
+# AI
+
+Player-like PvP bots for Paper 26.3, in factions. Each faction keeps a few bots near the players in its territory.
+A bot leaves a player alone unless the player is hostile to its faction - its reputation of them dropped too low
+(hitting a bot first, cheesing it, killing its bots over and over, insulting it in chat), they attacked that bot,
+or the faction is always hostile. Every bot learns how each player fights, and all bots share it.
+
+| Faction | Territory | Style |
+|---|---|---|
+| The LAW | overworld 0-10 000 | sword and shield, axe, crossbow; also hunts criminals |
+| Royal Army | overworld 10 000-27 000 | bows, iron and chain |
+| NULL | overworld from 27 000 (the Far Lands on) | netherite, the sharpest fighters |
+| Cindercrest | nether | netherite, fire aspect, flame bow |
+| Clown Army | nether | chaos: axes, crossbow volleys, TNT |
+| Soul Keepers | Underworld (nether below y 0) | always hostile; their hits slow and wither |
+
+Distances are Realmshift's rings (circles up to 24 500 blocks, squares beyond).
+
+## How they fight
+
+Full-charge hits, jump crits, sprint knockback with w-taps, strafing, a shield raised against charged swings and
+drawn bows, an axe against raised shields, bows and crossbows with lead, golden apples when low, pearls after
+runners. A faction's `skill` (0-1) sets how sharp its bots are.
+
+## How they learn
+
+Every fight adds to the player's profile: crits, shield use, axe use, spam-clicking, bow and pearl use, running off
+hurt, strafing direction, the distance they keep. The bots read it: an axe as the main weapon against shield users,
+the shield up more against crit players, strafing against their strafe, pearls sooner after runners, a bit more
+distance against spam-clickers. `/ai profile <player>` shows what they know.
+
+## Reputation
+
+Per player and faction, 0 neutral. First hit -40, cheese (hitting a bot that can't reach you, trapping it in lava,
+blocks, water...) -10, killing a bot -15 and again -25 within ten minutes, an insult in chat near a bot or naming
+the faction -20. At -30 or lower the faction attacks on sight; recovers 1 a minute towards 0. A player whose
+reputations add up to -100 or lower is a criminal: the LAW hunts them too.
+
+## Commands (`ai.admin`)
+
+| Command | |
+|---|---|
+| `/ai list` | the bots, where they are and whom they fight |
+| `/ai spawn <faction> [x y z]` | a bot here |
+| `/ai spar <faction> [x y z]` | a test fight against a husk in iron armour; the result is logged |
+| `/ai rep <player> [reset]` | what each faction thinks of them |
+| `/ai profile <player>` | how they fight, as the bots learnt it |
+| `/ai reload`, `/ai clear` | reload the config, remove all bots |
+
+Built by GitHub Actions; each build is tested on a real Paper server and released.
+
+All rights reserved.

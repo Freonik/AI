@@ -1,0 +1,12 @@
+name: AI
+version: '${project.version}'
+main: cz.ai.AiPlugin
+api-version: '26.3'
+description: Player-like PvP bots in factions that learn how each player fights and remember how they were treated
+authors: [ filip ]
+
+# Commands are registered in code (Brigadier).
+permissions:
+  ai.admin:
+    description: /ai (list, spawn, spar, rep, profile, reload, clear)
+    default: op

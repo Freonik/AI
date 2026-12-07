@@ -1,0 +1,250 @@
+package cz.ai;
+
+import com.mojang.brigadier.Command;
+import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
+import io.papermc.paper.command.brigadier.CommandSourceStack;
+import io.papermc.paper.command.brigadier.Commands;
+import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.Bukkit;
+import org.bukkit.Location;
+import org.bukkit.Material;
+import org.bukkit.OfflinePlayer;
+import org.bukkit.World;
+import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Husk;
+import org.bukkit.inventory.EntityEquipment;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.scheduler.BukkitTask;
+
+import java.io.File;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+
+public final class AiPlugin extends JavaPlugin {
+
+    private Reputation reputation;
+    private Profiles profiles;
+    private Bots bots;
+
+    @Override
+    public void onEnable() {
+        saveDefaultConfig();
+        reputation = new Reputation(new File(getDataFolder(), "reputation.yml"), getLogger());
+        profiles = new Profiles(new File(getDataFolder(), "profiles.yml"), getLogger());
+        bots = new Bots(this, reputation, profiles);
+        readConfig();
+        getServer().getPluginManager().registerEvents(new Rules(this, bots), this);
+        getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event ->
+                event.registrar().register(command().build(), "The faction bots", List.of()));
+        Bukkit.getScheduler().runTask(this, bots::start);
+        getLogger().info("Factions: " + String.join(", ", bots.factions.stream().map(f -> f.id + " (" + f.members + ")").toList()));
+    }
+
+    @Override
+    public void onDisable() {
+        if (bots != null) {
+            bots.clear();
+        }
+        if (reputation != null) {
+            reputation.save();
+        }
+        if (profiles != null) {
+            profiles.save();
+        }
+    }
+
+    private void readConfig() {
+        reloadConfig();
+        reputation.hostileBelow = getConfig().getDouble("hostile-below", -30);
+        reputation.criminalBelow = getConfig().getDouble("criminal-below", -100);
+        reputation.recovery = getConfig().getDouble("recovery-per-minute", 1);
+        bots.factions = Faction.load(getConfig().getConfigurationSection("factions"), getLogger());
+    }
+
+    // ------------------------------------------------------------------ /ai
+
+    private LiteralArgumentBuilder<CommandSourceStack> command() {
+        SuggestionProvider<CommandSourceStack> factions = (ctx, b) -> {
+            bots.factions.forEach(f -> b.suggest(f.id));
+            return b.buildFuture();
+        };
+        SuggestionProvider<CommandSourceStack> players = (ctx, b) -> {
+            Bukkit.getOnlinePlayers().forEach(p -> b.suggest(p.getName()));
+            return b.buildFuture();
+        };
+        return Commands.literal("ai")
+                .requires(s -> s.getSender().hasPermission("ai.admin"))
+                .then(Commands.literal("list").executes(this::list))
+                .then(Commands.literal("reload").executes(ctx -> {
+                    readConfig();
+                    say(ctx, "Reloaded: " + bots.factions.size() + " factions.");
+                    return Command.SINGLE_SUCCESS;
+                }))
+                .then(Commands.literal("clear").executes(ctx -> {
+                    int n = bots.all().size();
+                    bots.clear();
+                    say(ctx, "Removed " + n + " bots.");
+                    return Command.SINGLE_SUCCESS;
+                }))
+                .then(Commands.literal("spawn").then(Commands.argument("faction", StringArgumentType.word()).suggests(factions)
+                        .executes(ctx -> spawn(ctx, here(ctx)))
+                        .then(Commands.argument("x", DoubleArgumentType.doubleArg())
+                                .then(Commands.argument("y", DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("z", DoubleArgumentType.doubleArg())
+                                                .executes(ctx -> spawn(ctx, at(ctx))))))))
+                .then(Commands.literal("spar").then(Commands.argument("faction", StringArgumentType.word()).suggests(factions)
+                        .executes(ctx -> spar(ctx, here(ctx)))
+                        .then(Commands.argument("x", DoubleArgumentType.doubleArg())
+                                .then(Commands.argument("y", DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("z", DoubleArgumentType.doubleArg())
+                                                .executes(ctx -> spar(ctx, at(ctx))))))))
+                .then(Commands.literal("rep").then(Commands.argument("player", StringArgumentType.word()).suggests(players)
+                        .executes(ctx -> rep(ctx, false))
+                        .then(Commands.literal("reset").executes(ctx -> rep(ctx, true)))))
+                .then(Commands.literal("profile").then(Commands.argument("player", StringArgumentType.word()).suggests(players)
+                        .executes(this::profile)));
+    }
+
+    private static void say(CommandContext<CommandSourceStack> ctx, String text) {
+        ctx.getSource().getSender().sendMessage(Component.text(text));
+    }
+
+    private static Location here(CommandContext<CommandSourceStack> ctx) {
+        return ctx.getSource().getLocation();
+    }
+
+    private static Location at(CommandContext<CommandSourceStack> ctx) {
+        World w = ctx.getSource().getLocation().getWorld();
+        if (w == null) {
+            w = Bukkit.getWorlds().getFirst();
+        }
+        return new Location(w, DoubleArgumentType.getDouble(ctx, "x"), DoubleArgumentType.getDouble(ctx, "y"),
+                DoubleArgumentType.getDouble(ctx, "z"));
+    }
+
+    private Faction faction(CommandContext<CommandSourceStack> ctx) {
+        Faction f = bots.faction(StringArgumentType.getString(ctx, "faction"));
+        if (f == null) {
+            say(ctx, "No such faction. Factions: " + String.join(", ", bots.factions.stream().map(x -> x.id).toList()));
+        }
+        return f;
+    }
+
+    private int list(CommandContext<CommandSourceStack> ctx) {
+        List<Bot> all = bots.all();
+        CommandSender s = ctx.getSource().getSender();
+        s.sendMessage(Component.text(all.size() + " bots:", NamedTextColor.GRAY));
+        for (Bot b : all) {
+            Location l = b.body.getLocation();
+            s.sendMessage(b.displayName().append(Component.text(String.format(Locale.ROOT,
+                    " (%s) %s %.0f %.0f %.0f, health %.1f, %s", b.faction.id, l.getWorld().getName(), l.getX(), l.getY(),
+                    l.getZ(), b.body.getHealth(), b.target == null ? "at peace" : "fighting " + b.target.getName()),
+                    NamedTextColor.GRAY)));
+        }
+        getLogger().info("Bots: " + all.size());
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private int spawn(CommandContext<CommandSourceStack> ctx, Location at) {
+        Faction f = faction(ctx);
+        if (f == null) {
+            return 0;
+        }
+        Bot b = bots.spawn(f, at);
+        say(ctx, "Spawned " + b.name + " (" + f.id + ").");
+        getLogger().info("Spawned " + b.name + " (" + f.id + ") at " + at.getBlockX() + " " + at.getBlockY() + " " + at.getBlockZ());
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /** A test fight: the faction's bot against a husk in iron armour with an iron sword; the result is logged. */
+    private int spar(CommandContext<CommandSourceStack> ctx, Location at) {
+        Faction f = faction(ctx);
+        if (f == null) {
+            return 0;
+        }
+        Bot b = bots.spawn(f, at);
+        Husk husk = at.getWorld().spawn(at.clone().add(6, 0, 0), Husk.class, h -> {
+            EntityEquipment eq = h.getEquipment();
+            eq.setHelmet(ItemStack.of(Material.IRON_HELMET));
+            eq.setChestplate(ItemStack.of(Material.IRON_CHESTPLATE));
+            eq.setLeggings(ItemStack.of(Material.IRON_LEGGINGS));
+            eq.setBoots(ItemStack.of(Material.IRON_BOOTS));
+            eq.setItemInMainHand(ItemStack.of(Material.IRON_SWORD));
+            h.setPersistent(false);
+            h.setRemoveWhenFarAway(false);
+        });
+        b.forced = husk;
+        husk.setTarget(b.body);
+        say(ctx, "Spar: " + b.name + " against a husk.");
+        BukkitTask[] task = new BukkitTask[1];
+        int[] t = {0};
+        task[0] = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            t[0]++;
+            if (husk.isValid() && !husk.isDead()) {
+                husk.setTarget(b.body);
+            }
+            boolean botDown = !b.alive(), huskDown = !husk.isValid() || husk.isDead();
+            if (botDown || huskDown || t[0] >= 1200) {
+                String result = huskDown && !botDown ? "won" : botDown && !huskDown ? "lost" : "no winner";
+                String line = String.format(Locale.ROOT, "Spar %s: %s in %d ticks (hits %d, crits %d, health %.1f, moved %.1f)",
+                        f.id, result, t[0], b.hitsDone, b.critsDone, botDown ? 0 : b.body.getHealth(),
+                        b.body.getLocation().distance(at));
+                getLogger().info(line);
+                say(ctx, line);
+                husk.remove();
+                b.body.remove();
+                bots.forget(b);
+                task[0].cancel();
+            }
+        }, 1L, 1L);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    @SuppressWarnings("deprecation")
+    private static OfflinePlayer player(CommandContext<CommandSourceStack> ctx) {
+        return Bukkit.getOfflinePlayer(StringArgumentType.getString(ctx, "player"));
+    }
+
+    private int rep(CommandContext<CommandSourceStack> ctx, boolean reset) {
+        OfflinePlayer p = player(ctx);
+        UUID id = p.getUniqueId();
+        if (reset) {
+            reputation.reset(id);
+            say(ctx, "Reputation of " + p.getName() + " reset.");
+            return Command.SINGLE_SUCCESS;
+        }
+        StringBuilder sb = new StringBuilder("Reputation of " + p.getName() + ":");
+        for (Faction f : bots.factions) {
+            double v = reputation.get(id, f.id);
+            sb.append(String.format(Locale.ROOT, "\n  %s: %.0f%s", f.name, v, reputation.hostile(id, f) ? " (hostile)" : ""));
+        }
+        sb.append(String.format(Locale.ROOT, "\n  total: %.0f", reputation.total(id)));
+        say(ctx, sb.toString());
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private int profile(CommandContext<CommandSourceStack> ctx) {
+        OfflinePlayer p = player(ctx);
+        if (!profiles.has(p.getUniqueId())) {
+            say(ctx, "No fights with " + p.getName() + " yet.");
+            return Command.SINGLE_SUCCESS;
+        }
+        Profiles.Profile pr = profiles.of(p.getUniqueId());
+        say(ctx, String.format(Locale.ROOT, """
+                        How %s fights (%.0f%% sure, %.0f fights, %.0f won, %.0f lost):
+                          crits %.0f%%, shield %.0f%%, axe %.0f%%, spam-clicking %.0f%%
+                          bow %.0f%%, pearls %.0f%%, runs off hurt %.0f%%, strafes %s, keeps %.1f blocks away""",
+                p.getName(), pr.confidence() * 100, pr.fights, pr.won, pr.lost, pr.critRate() * 100, pr.shieldRate() * 100,
+                pr.axeRate() * 100, pr.spamRate() * 100, pr.bowRate() * 100, pr.pearlRate() * 100, pr.retreatRate() * 100,
+                pr.strafeBias() > 0.3 ? "right" : pr.strafeBias() < -0.3 ? "left" : "both ways", pr.distance));
+        return Command.SINGLE_SUCCESS;
+    }
+}

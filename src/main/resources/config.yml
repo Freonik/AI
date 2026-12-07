@@ -1,0 +1,175 @@
+# AI - player-like PvP bots in factions.
+#
+# Each faction keeps a few bots near the players in its territory. A bot leaves a player alone unless the player is
+# hostile to its faction: the faction's reputation of the player dropped too low (hitting a bot first, cheesing it,
+# killing its bots over and over, insulting it in chat), the player attacked that bot, or the faction is always
+# hostile. Every bot learns how each player fights (the faction's bots share it) and fights them accordingly.
+#
+# Territories: world overworld (distance from 0 0: circles up to 24,500, from there the bigger of |x| and |z| - the
+# same rings as Realmshift), nether (above y 0) or underworld (the nether below y 0).
+#
+# Items: "<material> [enchantment=level ...] [trim=<material>:<pattern>] [count=<n>]".
+# skill: 0-1, how sharp a fighter a bot is (reaction, aim, crits, blocking, timing).
+# skin: a Minecraft player name whose skin the faction's bots wear (empty: the default skins).
+
+# how far down a player's reputation must drop for a faction to attack them
+hostile-below: -30
+# a player whose reputations add up to this or lower is a criminal: factions with hunts-criminals attack them too
+criminal-below: -100
+# reputation recovers by this much a minute towards 0 (not while fighting)
+recovery-per-minute: 1
+reputation:
+  first-hit: -40
+  cheese: -10
+  kill: -15
+  repeated-kill: -25
+  insult: -20
+# a bot leaves when no player has been within this many blocks for a minute
+despawn-distance: 128
+# how long a faction waits before replacing a bot that died (seconds)
+respawn-seconds: 60
+# bots drop nothing when they die
+drops: false
+# words that count as insults in chat (when a bot is near or the faction is named)
+insults: [noob, trash, bad, ez, idiot, stupid, loser, garbage, dog, clown, kys, l bozo, bozo, retard, debil, kokot,
+          píča, pica, zmrd, hovado, blbec, idiot, šmejd, smejd, kretén, kreten, mrdka, sračka, sracka, lama, noobe]
+
+factions:
+  law:
+    name: The LAW
+    color: '#3a7bd5'
+    territory: { world: overworld, from: 0, to: 10000 }
+    members: 3
+    names: [LAW Enforcer, LAW Officer, LAW Marshal, BAT Agent]
+    skin: ''
+    style: melee
+    skill: 0.8
+    always-hostile: false
+    hunts-criminals: true
+    gear:
+      helmet: diamond_helmet protection=2 trim=lapis:sentry
+      chestplate: diamond_chestplate protection=2 trim=lapis:sentry
+      leggings: diamond_leggings protection=2 trim=lapis:sentry
+      boots: diamond_boots protection=2 trim=lapis:sentry
+      weapon: diamond_sword sharpness=2
+      offhand: shield
+      axe: diamond_axe
+      ranged: crossbow quick_charge=2
+      pearls: 4
+      gapples: 3
+
+  royal_army:
+    name: Royal Army
+    color: '#d4af37'
+    territory: { world: overworld, from: 10000, to: 27000 }
+    members: 3
+    names: [Royal Guard, Royal Soldier, Royal Archer, Royal Volunteer]
+    skin: ''
+    style: archer
+    skill: 0.6
+    always-hostile: false
+    hunts-criminals: false
+    gear:
+      helmet: iron_helmet trim=gold:coast
+      chestplate: chainmail_chestplate
+      leggings: iron_leggings trim=gold:coast
+      boots: chainmail_boots
+      weapon: iron_sword sharpness=1
+      offhand: shield
+      axe: ''
+      ranged: bow power=2
+      pearls: 0
+      gapples: 1
+
+  null:
+    name: NULL
+    color: '#7a7a7a'
+    territory: { world: overworld, from: 27000, to: 100000000 }
+    members: 3
+    names: [NULL Raider, NULL Purger, NULL Warlord]
+    skin: ''
+    style: melee
+    skill: 1.0
+    always-hostile: false
+    hunts-criminals: false
+    gear:
+      helmet: netherite_helmet protection=4 trim=netherite:silence
+      chestplate: netherite_chestplate protection=4 trim=netherite:silence
+      leggings: netherite_leggings protection=4 trim=netherite:silence
+      boots: netherite_boots protection=4 trim=netherite:silence
+      weapon: netherite_sword sharpness=5
+      offhand: shield
+      axe: netherite_axe sharpness=5
+      ranged: ''
+      pearls: 8
+      gapples: 6
+
+  cindercrest:
+    name: Cindercrest
+    color: '#e0601b'
+    territory: { world: nether }
+    members: 3
+    names: [Cindercrest Knight, Cindercrest Warden, Cindercrest Flamebearer]
+    skin: ''
+    style: fire
+    skill: 0.9
+    always-hostile: false
+    hunts-criminals: false
+    gear:
+      helmet: netherite_helmet protection=3 fire_protection=4 trim=gold:rib
+      chestplate: netherite_chestplate protection=3 trim=gold:rib
+      leggings: netherite_leggings protection=3 trim=gold:rib
+      boots: netherite_boots protection=3 trim=gold:rib
+      weapon: netherite_sword sharpness=4 fire_aspect=2
+      offhand: shield
+      axe: netherite_axe
+      ranged: bow power=3 flame=1
+      pearls: 4
+      gapples: 4
+
+  clown_army:
+    name: Clown Army
+    color: '#c83cd0'
+    territory: { world: nether }
+    members: 3
+    names: [Clown Jester, Clown Trickster, Clown Bomber, Clown Goon]
+    skin: ''
+    style: chaos
+    skill: 0.7
+    always-hostile: false
+    hunts-criminals: false
+    gear:
+      helmet: golden_helmet protection=4 trim=redstone:vex
+      chestplate: diamond_chestplate protection=2 trim=redstone:vex
+      leggings: iron_leggings trim=amethyst:vex
+      boots: golden_boots protection=4 trim=amethyst:vex
+      weapon: iron_axe sharpness=3
+      offhand: ''
+      axe: iron_axe sharpness=3
+      ranged: crossbow multishot=1
+      pearls: 2
+      gapples: 2
+      tnt: 4
+
+  soul_keepers:
+    name: Soul Keepers
+    color: '#3fd0c9'
+    territory: { world: underworld }
+    members: 3
+    names: [Soul Keeper, Soul Warden, Soul Reaper]
+    skin: ''
+    style: soul
+    skill: 0.85
+    always-hostile: true
+    hunts-criminals: false
+    gear:
+      helmet: diamond_helmet protection=3 trim=diamond:ward
+      chestplate: diamond_chestplate protection=3 trim=diamond:ward
+      leggings: diamond_leggings protection=3 trim=diamond:ward
+      boots: diamond_boots protection=3 soul_speed=3 trim=diamond:ward
+      weapon: diamond_sword sharpness=3
+      offhand: shield
+      axe: diamond_axe
+      ranged: ''
+      pearls: 2
+      gapples: 2
