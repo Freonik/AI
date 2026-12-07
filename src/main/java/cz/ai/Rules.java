@@ -43,6 +43,19 @@ final class Rules implements Listener {
         this.bots = bots;
     }
 
+    /** player -> when they last placed a block (ms) */
+    private final java.util.Map<UUID, Long> lastPlace = new java.util.HashMap<>();
+
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlace(org.bukkit.event.block.BlockPlaceEvent e) {
+        lastPlace.put(e.getPlayer().getUniqueId(), System.currentTimeMillis());
+    }
+
+    @EventHandler
+    public void onQuit(org.bukkit.event.player.PlayerQuitEvent e) {
+        lastPlace.remove(e.getPlayer().getUniqueId());
+    }
+
     private double rep(String key, double def) {
         return plugin.getConfig().getDouble("reputation." + key, def);
     }
@@ -90,8 +103,10 @@ final class Rules implements Listener {
         if (victim.target != p && !victim.angryAt(p) && !bots.hostile(p, victim)) {
             bots.reputation.add(id, victim.faction.id, rep("first-hit", -40), "first hit");
         }
-        // cheese: hitting a bot that can't get at them
-        if (victim.cantReach() && bots.reputation.cheeseCounts(id)) {
+        // cheese: hitting a bot from up on blocks they placed themselves (pillaring) - not just a bot stuck on terrain
+        Long placed = lastPlace.get(id);
+        if (victim.targetAbove() && placed != null && System.currentTimeMillis() - placed < 15_000
+                && bots.reputation.cheeseCounts(id)) {
             bots.reputation.add(id, victim.faction.id, rep("cheese", -10), "cheese");
         }
         // the faction's bots nearby stand by their own
@@ -177,9 +192,13 @@ final class Rules implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onChat(AsyncChatEvent e) {
-        String text = PlainTextComponentSerializer.plainText().serialize(e.message()).toLowerCase(Locale.ROOT);
+        String said = PlainTextComponentSerializer.plainText().serialize(e.message()).toLowerCase(Locale.ROOT);
+        String text = said;
         List<String> words = plugin.getConfig().getStringList("insults");
         boolean insult = false;
+        for (Faction f : bots.factions) {  // naming a faction is no insult in itself
+            text = text.replace(f.name.toLowerCase(Locale.ROOT), " ").replace(f.id.replace('_', ' '), " ");
+        }
         for (String w : words) {
             String t = w.toLowerCase(Locale.ROOT).trim();
             if (!t.isEmpty() && (" " + text + " ").matches("(?s).*[^\\p{L}]" + java.util.regex.Pattern.quote(t) + "[^\\p{L}].*")) {
@@ -195,7 +214,7 @@ final class Rules implements Listener {
             // the factions it was aimed at: named in the message, or with a bot within 24 blocks
             Set<Faction> hit = new HashSet<>();
             for (Faction f : bots.factions) {
-                if (text.contains(f.id.replace('_', ' ')) || text.contains(f.name.toLowerCase(Locale.ROOT))) {
+                if (said.contains(f.id.replace('_', ' ')) || said.contains(f.name.toLowerCase(Locale.ROOT))) {
                     hit.add(f);
                 }
             }

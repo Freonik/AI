@@ -31,9 +31,9 @@ distance against spam-clickers. `/ai profile <player>` shows what they know.
 
 ## Reputation
 
-Per player and faction, 0 neutral. First hit -40, cheese (hitting a bot that can't reach you, trapping it in lava,
-blocks, water...) -10, killing a bot -15 and again -25 within ten minutes, an insult in chat near a bot or naming
-the faction -20. At -30 or lower the faction attacks on sight; recovers 1 a minute towards 0. A player whose
+Per player and faction, 0 neutral. First hit -40, cheese (hitting a bot from up on blocks you placed yourself,
+trapping it in lava, blocks, water...) -10, killing a bot -15 and again -25 within ten minutes, an insult in chat near a bot or naming
+the faction -20 (only real insults: naming a faction or plain words like "bad" don't count). At -30 or lower the faction attacks on sight; recovers 1 a minute towards 0. A player whose
 reputations add up to -100 or lower is a criminal: the LAW hunts them too.
 
 ## Commands (`ai.admin`)

@@ -100,13 +100,14 @@ final class Bot {
         return until != null && until > System.currentTimeMillis();
     }
 
-    /** Can it not get at its target - stuck, or the target perched out of reach? (cheesing) */
+    /** Is the target perched out of its reach (on blocks of their own - Rules decides that)? */
+    boolean targetAbove() {
+        return target != null && target.getY() - body.getY() > 2.5 && horizontal(target.getLocation()) < 6;
+    }
+
+    /** Can it not get at its target (stuck or the target above it)? It then reaches for the bow. */
     boolean cantReach() {
-        if (target == null) {
-            return false;
-        }
-        double dy = target.getY() - body.getY();
-        return stuckTicks > 40 || (dy > 2.5 && horizontal(target.getLocation()) < 4);
+        return target != null && (stuckTicks > 40 || targetAbove());
     }
 
     // ------------------------------------------------------------------ every tick

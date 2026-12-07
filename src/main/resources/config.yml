@@ -31,8 +31,8 @@ respawn-seconds: 60
 # bots drop nothing when they die
 drops: false
 # words that count as insults in chat (when a bot is near or the faction is named)
-insults: [noob, trash, bad, ez, idiot, stupid, loser, garbage, dog, clown, kys, l bozo, bozo, retard, debil, kokot,
-          píča, pica, zmrd, hovado, blbec, idiot, šmejd, smejd, kretén, kreten, mrdka, sračka, sracka, lama, noobe]
+insults: [noob, trash, idiot, stupid, loser, garbage, kys, bozo, retard, debil, kokot, píča, pica, zmrd, hovado,
+          blbec, šmejd, smejd, kretén, kreten, mrdka, sračka, sracka, noobe, dement, buzna, curak, čurák, ez noob]
 
 factions:
   law:
