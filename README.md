@@ -9,10 +9,10 @@ or the faction is always hostile. Every bot learns how each player fights, and a
 |---|---|---|
 | The LAW | overworld 0-10 000 | sword and shield, axe, crossbow; also hunts criminals |
 | Royal Army | overworld 10 000-27 000 | bows, iron and chain |
-| NULL | overworld from 27 000 (the Far Lands on) | netherite, the sharpest fighters |
+| NULL | overworld from 27 000 (the Far Lands on) | one of the three best: netherite, the sharpest fighters |
 | Cindercrest | nether | netherite, fire aspect, flame bow |
-| Clown Army | nether | chaos: axes, crossbow volleys, TNT |
-| Soul Keepers | Underworld (nether below y 0) | always hostile; their hits slow and wither |
+| Clown Army | nether | one of the three best: netherite, chaos - axes, crossbow volleys, TNT |
+| Soul Keepers | Underworld (nether below y 0) | one of the three best: netherite; always hostile, their hits slow and wither |
 
 Distances are Realmshift's rings (circles up to 24 500 blocks, squares beyond).
 

@@ -43,7 +43,7 @@ factions:
     names: [LAW Enforcer, LAW Officer, LAW Marshal, BAT Agent]
     skin: ''
     style: melee
-    skill: 0.8
+    skill: 0.75
     always-hostile: false
     hunts-criminals: true
     gear:
@@ -101,8 +101,8 @@ factions:
       offhand: shield
       axe: netherite_axe sharpness=5
       ranged: ''
-      pearls: 8
-      gapples: 6
+      pearls: 10
+      gapples: 8
 
   cindercrest:
     name: Cindercrest
@@ -112,7 +112,7 @@ factions:
     names: [Cindercrest Knight, Cindercrest Warden, Cindercrest Flamebearer]
     skin: ''
     style: fire
-    skill: 0.9
+    skill: 0.85
     always-hostile: false
     hunts-criminals: false
     gear:
@@ -135,21 +135,21 @@ factions:
     names: [Clown Jester, Clown Trickster, Clown Bomber, Clown Goon]
     skin: ''
     style: chaos
-    skill: 0.7
+    skill: 1.0
     always-hostile: false
     hunts-criminals: false
     gear:
-      helmet: netherite_helmet protection=3 trim=redstone:vex
-      chestplate: netherite_chestplate protection=3 trim=redstone:vex
-      leggings: netherite_leggings protection=3 trim=redstone:vex
-      boots: netherite_boots protection=3 trim=redstone:vex
-      weapon: iron_axe sharpness=3
-      offhand: ''
-      axe: iron_axe sharpness=3
-      ranged: crossbow multishot=1
-      pearls: 2
-      gapples: 2
-      tnt: 4
+      helmet: netherite_helmet protection=4 trim=redstone:vex
+      chestplate: netherite_chestplate protection=4 trim=redstone:vex
+      leggings: netherite_leggings protection=4 trim=redstone:vex
+      boots: netherite_boots protection=4 trim=redstone:vex
+      weapon: netherite_sword sharpness=5
+      offhand: shield
+      axe: netherite_axe sharpness=5
+      ranged: crossbow multishot=1 quick_charge=3
+      pearls: 8
+      gapples: 8
+      tnt: 8
 
   soul_keepers:
     name: Soul Keepers
@@ -159,17 +159,17 @@ factions:
     names: [Soul Keeper, Soul Warden, Soul Reaper]
     skin: ''
     style: soul
-    skill: 0.85
+    skill: 1.0
     always-hostile: true
     hunts-criminals: false
     gear:
-      helmet: netherite_helmet protection=3 trim=emerald:ward
-      chestplate: netherite_chestplate protection=3 trim=emerald:ward
-      leggings: netherite_leggings protection=3 trim=emerald:ward
-      boots: netherite_boots protection=3 soul_speed=3 trim=emerald:ward
-      weapon: diamond_sword sharpness=3
+      helmet: netherite_helmet protection=4 trim=emerald:ward
+      chestplate: netherite_chestplate protection=4 trim=emerald:ward
+      leggings: netherite_leggings protection=4 trim=emerald:ward
+      boots: netherite_boots protection=4 soul_speed=3 trim=emerald:ward
+      weapon: netherite_sword sharpness=5
       offhand: shield
-      axe: diamond_axe
+      axe: netherite_axe sharpness=5
       ranged: ''
-      pearls: 2
-      gapples: 2
+      pearls: 8
+      gapples: 8
