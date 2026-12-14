@@ -81,6 +81,9 @@ public final class AiPlugin extends JavaPlugin {
         bots.lookLikePlayers = getConfig().getBoolean("look-like-players", true);
         bots.actLikePlayers = getConfig().getBoolean("act-like-players", true);
         bots.chatChance = getConfig().getDouble("chat-after-fights", 0.2);
+        profiles.halfLife = Math.max(0, getConfig().getDouble("learning.profile-half-life-days", 14)) * 86_400_000;
+        profiles.tactics.window = (int) Math.round(Math.max(1, getConfig().getDouble("learning.tactic-window-seconds", 10)) * 20);
+        profiles.tactics.discount = Math.max(0, Math.min(1, getConfig().getDouble("learning.tactic-memory", 0.95)));
     }
 
     /** Why config.yml can't be read, or null if it can (a broken file would otherwise load as no factions at all). */
@@ -360,13 +363,20 @@ public final class AiPlugin extends JavaPlugin {
             return Command.SINGLE_SUCCESS;
         }
         Profiles.Profile pr = profiles.of(p.getUniqueId());
-        say(ctx, String.format(Locale.ROOT, """
+        StringBuilder sb = new StringBuilder(String.format(Locale.ROOT, """
                         How %s fights (%.0f%% sure, %.0f fights, %.0f won, %.0f lost):
                           crits %.0f%%, shield %.0f%%, axe %.0f%%, spam-clicking %.0f%%
                           bow %.0f%%, pearls %.0f%%, runs off hurt %.0f%%, strafes %s, keeps %.1f blocks away""",
                 p.getName(), pr.confidence() * 100, pr.fights, pr.won, pr.lost, pr.critRate() * 100, pr.shieldRate() * 100,
                 pr.axeRate() * 100, pr.spamRate() * 100, pr.bowRate() * 100, pr.pearlRate() * 100, pr.retreatRate() * 100,
                 pr.strafeBias() > 0.3 ? "right" : pr.strafeBias() < -0.3 ? "left" : "both ways", pr.distance));
+        for (Faction f : bots.factions) {  // what works against them: expected score (0-100%) and windows behind it
+            String tactics = profiles.tactics.summary(f.id, p.getUniqueId());
+            if (tactics != null) {
+                sb.append("\n  tactics of ").append(f.name).append(": ").append(tactics);
+            }
+        }
+        say(ctx, sb.toString());
         return Command.SINGLE_SUCCESS;
     }
 }
