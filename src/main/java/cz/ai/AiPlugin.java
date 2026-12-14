@@ -113,7 +113,7 @@ public final class AiPlugin extends JavaPlugin {
                                                 .then(Commands.argument("tx", DoubleArgumentType.doubleArg())
                                                         .then(Commands.argument("ty", DoubleArgumentType.doubleArg())
                                                                 .then(Commands.argument("tz", DoubleArgumentType.doubleArg())
-                                                                        .executes(ctx -> duel(ctx, at(ctx), at(ctx, "tx", "ty", "tz"), true)))))))))))
+                                                                        .executes(ctx -> duel(ctx, at(ctx), at(ctx, "tx", "ty", "tz"), true))))))))))
                 .then(Commands.literal("rep").then(Commands.argument("player", StringArgumentType.word()).suggests(players)
                         .executes(ctx -> rep(ctx, false))
                         .then(Commands.literal("reset").executes(ctx -> rep(ctx, true)))))
