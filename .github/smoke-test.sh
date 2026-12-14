@@ -2,7 +2,8 @@
 # Starts a real Paper server (flat world) with the freshly built AI.jar and checks it: the factions load, bots
 # spawn, each faction's bot wins a test fight (/ai spar) against a husk in iron armour, a skill-1.0 bot beats a
 # skill-0.6 bot with the same gear in most duels (/ai duel), and bots find their way through an obstacle course
-# (/ai course) to a husk standing still behind walls, a fence and two steps. Also the data files (a broken one is
+# (/ai course) to a husk standing still behind walls, a fence and two steps, and three bots work as a team (/ai
+# drill): they spread round a buffed husk and kill it faster than one bot does. Also the data files (a broken one is
 # kept aside, scores survive a restart), /ai reload (a broken config.yml is refused, bots stay) and player lookups
 # that don't block.
 set -euo pipefail
@@ -146,6 +147,33 @@ if wait_for 'Done (' 600; then
       fail "no result of the $f obstacle course"
     fi
   done
+  # teamwork (/ai drill): three law bots against a buffed husk (iron, 60 health, Strength), and one alone against
+  # another; three drills side by side. The three must spread round their husk (the widest angle between two of
+  # them, seen from the husk: median 90 degrees or more, on average) and kill it faster than one bot alone does.
+  DRILLS=3
+  for i in $(seq 0 $((DRILLS - 1))); do
+    X=$((i * 48)); Z=300
+    cmd "forceload add $((X - 16)) $((Z - 16)) $((X + 32)) $((Z + 48))"
+  done
+  sleep 5
+  for i in $(seq 0 $((DRILLS - 1))); do cmd "ai drill law $((i * 48)).5 -60 300.5"; done
+  for _ in $(seq 1 90); do
+    [ "$(grep -c '\[AI\] Drill law: ' "$LOG")" -ge "$DRILLS" ] && break
+    sleep 1
+  done
+  drills=$(grep '\[AI\] Drill law: ' "$LOG" | grep -o 'Drill law: .*' || true)
+  echo "$drills" | while read -r line; do echo "::notice::$line"; done
+  [ "$(echo "$drills" | grep -c 'squad won')" -ge "$DRILLS" ] || fail "the squads didn't all win their drills: $drills"
+  # a fight that wasn't won counts as the whole 1200 ticks
+  read -r squadTicks soloTicks spreadSum <<< "$(echo "$drills" | awk '
+    { sq = $0; so = $0; sp = $0
+      sub(/.*squad /, "", sq); split(sq, a, " "); s += (a[1] == "won" ? a[3] : 1200)
+      sub(/.*solo /, "", so); split(so, b, " "); o += (b[1] == "won" ? b[3] : 1200)
+      sub(/.*spread median /, "", sp); split(sp, c, " "); m += c[1] }
+    END { print s + 0, o + 0, m + 0 }')"
+  echo "::notice::drills: the squads took $squadTicks ticks, single bots $soloTicks; spread median $((spreadSum / DRILLS)) degrees on average"
+  [ "$squadTicks" -lt "$soloTicks" ] || fail "three bots weren't faster than one: $squadTicks ticks against $soloTicks"
+  [ "$spreadSum" -ge $((90 * DRILLS)) ] || fail "the squads didn't spread round the husk: median $((spreadSum / DRILLS)) degrees on average"
   # a bot of each faction; a broken config.yml is refused, a good one reloaded, and the bots stay
   for f in law null soul_keepers; do cmd "ai spawn $f 0 -60 0"; done
   sleep 3

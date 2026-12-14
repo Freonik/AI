@@ -16,17 +16,23 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeInstance;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Husk;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.potion.PotionEffect;
+import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -144,6 +150,12 @@ public final class AiPlugin extends JavaPlugin {
                                                 .then(Commands.argument("y", DoubleArgumentType.doubleArg())
                                                         .then(Commands.argument("z", DoubleArgumentType.doubleArg())
                                                                 .executes(ctx -> skillDuel(ctx, at(ctx))))))))))
+                .then(Commands.literal("drill").then(Commands.argument("faction", StringArgumentType.word()).suggests(factions)
+                        .executes(ctx -> drill(ctx, here(ctx)))
+                        .then(Commands.argument("x", DoubleArgumentType.doubleArg())
+                                .then(Commands.argument("y", DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("z", DoubleArgumentType.doubleArg())
+                                                .executes(ctx -> drill(ctx, at(ctx))))))))
                 .then(Commands.literal("course").then(Commands.argument("faction", StringArgumentType.word()).suggests(factions)
                         .then(Commands.argument("x", DoubleArgumentType.doubleArg())
                                 .then(Commands.argument("y", DoubleArgumentType.doubleArg())
@@ -268,6 +280,133 @@ public final class AiPlugin extends JavaPlugin {
             }
         }, 1L, 1L);
         return Command.SINGLE_SUCCESS;
+    }
+
+    /**
+     * A test of teamwork: three of the faction's bots against a buffed husk (iron armour and sword, 60 health,
+     * Strength), and 32 blocks off one bot alone against another. Logs how long each took, and how the three spread
+     * round their husk: each tick that one of them is at it and two are within 16 blocks of it, the widest angle
+     * between two of them as seen from the husk - its median and how often it was 90 degrees or more.
+     */
+    private int drill(CommandContext<CommandSourceStack> ctx, Location at) {
+        Faction f = faction(ctx);
+        if (f == null) {
+            return 0;
+        }
+        Location soloAt = at.clone().add(0, 0, 32);
+        Husk squadHusk = buffedHusk(at.clone().add(10, 0, 0)), soloHusk = buffedHusk(soloAt.clone().add(10, 0, 0));
+        List<Bot> squad = new ArrayList<>();
+        for (int i = 0; i < 3; i++) {
+            Bot b = bots.spawn(f, at.clone().add(0, 0, 1.5 * i - 1.5));
+            b.forced = squadHusk;
+            squad.add(b);
+        }
+        Bot solo = bots.spawn(f, soloAt);
+        solo.forced = soloHusk;
+        say(ctx, "Drill: three " + f.id + " bots against a husk, one alone against another.");
+        List<Double> spread = new ArrayList<>();
+        BukkitTask[] task = new BukkitTask[1];
+        int[] t = {0}, squadDone = {0}, soloDone = {0};
+        String[] squadResult = {null}, soloResult = {null};
+        task[0] = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            t[0]++;
+            if (squadResult[0] == null) {
+                List<Bot> up = squad.stream().filter(Bot::alive).toList();
+                boolean huskDown = !squadHusk.isValid() || squadHusk.isDead();
+                if (up.isEmpty() || huskDown || t[0] >= 1200) {
+                    squadResult[0] = huskDown && !up.isEmpty() ? "won" : up.isEmpty() && !huskDown ? "lost" : "no winner";
+                    squadDone[0] = t[0];
+                    squadHusk.remove();
+                } else {
+                    squadHusk.setTarget(up.getFirst().body);
+                    double s = spread(squadHusk, up);
+                    if (s >= 0) {
+                        spread.add(s);
+                    }
+                }
+            }
+            if (soloResult[0] == null) {
+                boolean botDown = !solo.alive(), huskDown = !soloHusk.isValid() || soloHusk.isDead();
+                if (botDown || huskDown || t[0] >= 1200) {
+                    soloResult[0] = huskDown && !botDown ? "won" : botDown && !huskDown ? "lost" : "no winner";
+                    soloDone[0] = t[0];
+                    soloHusk.remove();
+                } else {
+                    soloHusk.setTarget(solo.body);
+                }
+            }
+            if (squadResult[0] != null && soloResult[0] != null) {
+                List<Double> sorted = spread.stream().sorted().toList();
+                double median = sorted.isEmpty() ? 0 : sorted.get(sorted.size() / 2);
+                long wide = sorted.stream().filter(a -> a >= 90).count();
+                String line = String.format(Locale.ROOT,
+                        "Drill %s: squad %s in %d ticks, solo %s in %d ticks; spread median %.0f degrees, 90 or more %.0f%% of %d ticks (hits %d/%d, crits %d/%d)",
+                        f.id, squadResult[0], squadDone[0], soloResult[0], soloDone[0], median,
+                        sorted.isEmpty() ? 0 : 100.0 * wide / sorted.size(), sorted.size(),
+                        squad.stream().mapToInt(b -> b.hitsDone).sum(), solo.hitsDone,
+                        squad.stream().mapToInt(b -> b.critsDone).sum(), solo.critsDone);
+                getLogger().info(line);
+                say(ctx, line);
+                for (Bot b : squad) {
+                    b.body.remove();
+                    bots.forget(b);
+                }
+                solo.body.remove();
+                bots.forget(solo);
+                task[0].cancel();
+            }
+        }, 1L, 1L);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /** A husk to fight in a drill: iron armour and sword, 60 health, Strength I, an adult. */
+    private static Husk buffedHusk(Location at) {
+        return at.getWorld().spawn(at, Husk.class, h -> {
+            EntityEquipment eq = h.getEquipment();
+            eq.setHelmet(ItemStack.of(Material.IRON_HELMET));
+            eq.setChestplate(ItemStack.of(Material.IRON_CHESTPLATE));
+            eq.setLeggings(ItemStack.of(Material.IRON_LEGGINGS));
+            eq.setBoots(ItemStack.of(Material.IRON_BOOTS));
+            eq.setItemInMainHand(ItemStack.of(Material.IRON_SWORD));
+            h.setAdult();
+            h.setPersistent(false);
+            h.setRemoveWhenFarAway(false);
+            AttributeInstance hp = h.getAttribute(Attribute.MAX_HEALTH);
+            if (hp != null) {
+                hp.setBaseValue(60);
+            }
+            h.setHealth(60);
+            h.addPotionEffect(new PotionEffect(PotionEffectType.STRENGTH, PotionEffect.INFINITE_DURATION, 0));
+        });
+    }
+
+    /**
+     * The widest angle (degrees) between two of the bots within 16 blocks of the entity, as seen from it; -1 unless
+     * one of them is at it (within 4 blocks) and two are within 16.
+     */
+    private static double spread(LivingEntity around, List<Bot> squad) {
+        Location c = around.getLocation();
+        List<Double> bearings = new ArrayList<>();
+        boolean at = false;
+        for (Bot b : squad) {
+            Location l = b.body.getLocation();
+            double dx = l.getX() - c.getX(), dz = l.getZ() - c.getZ(), d = Math.hypot(dx, dz);
+            if (d < 16) {
+                bearings.add(Math.atan2(dz, dx));
+                at |= d < 4;
+            }
+        }
+        if (!at || bearings.size() < 2) {
+            return -1;
+        }
+        double widest = 0;
+        for (int i = 0; i < bearings.size(); i++) {
+            for (int j = i + 1; j < bearings.size(); j++) {
+                double a = Math.abs(bearings.get(i) - bearings.get(j));
+                widest = Math.max(widest, a > Math.PI ? 2 * Math.PI - a : a);
+            }
+        }
+        return Math.toDegrees(widest);
     }
 
     /**

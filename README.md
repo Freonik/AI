@@ -30,6 +30,12 @@ bots back like players.
   are hard; the Royal Army (0.6) is beatable.
 - `reach` is their melee reach in blocks, eyes to hitbox: 2.8 by default, a bit less than a player's 3.0.
 
+A faction's bots fight as a team: they go after the one target most of them are on (from up to 80 blocks on their
+own land - a raid), and before going after a player who hasn't attacked them they gather loosely on one side and
+wait for each other (two, three on their land, 15 s at most) - then go in together. The nearest fights head-on, the
+others flank round to the far side, with three one with a bow or crossbow covers from a distance; they keep out of
+each other's way, and a hurt one with apples steps out to eat while another steps in.
+
 ## How they learn
 
 Every fight adds to the player's profile: crits, shield use, axe use, spam-clicking, bow and pearl use, running off
@@ -52,6 +58,7 @@ reputations add up to -100 or lower is a criminal: the LAW hunts them too.
 | `/ai spawn <faction> [x y z]` | a bot here |
 | `/ai spar <faction> [x y z]` | a test fight against a husk in iron armour; the result is logged |
 | `/ai duel <faction> <skill1> <skill2> [x y z]` | two of the faction's bots with these skills fight each other; logged |
+| `/ai drill <faction> [x y z]` | three of the faction's bots against a buffed husk, one alone against another; logged |
 | `/ai rep <player> [reset]` | what each faction thinks of them |
 | `/ai profile <player>` | how they fight, as the bots learnt it |
 | `/ai reload`, `/ai clear` | reload the config, remove all bots |

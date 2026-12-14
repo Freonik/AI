@@ -39,7 +39,8 @@ import java.util.concurrent.ThreadLocalRandom;
  * One bot: a mannequin (looks like a player) that the plugin moves and fights with every tick. It leaves players
  * alone unless they are hostile to its faction or attacked it; then it fights like a good PvP player - full-charge
  * hits, crits, sprint knockback and w-taps, strafing, shield blocks, axes against shields, bows, golden apples and
- * pearls - and picks its tactics from what the faction's bots learnt about that player.
+ * pearls - and picks its tactics from what the faction's bots learnt about that player. With its faction's other bots
+ * it fights as a team ({@link Squad}): one target, gathering first, flanking, covering, stepping out to eat.
  * <p>
  * Its hits follow a player's rules (vanilla 26.x): the weapon's own attack damage and speed attributes, the attack
  * charge, sharpness / smite / bane / impaling, crits only while falling and not sprinting, sprint knockback on top of
@@ -92,7 +93,9 @@ final class Bot {
     private int critLead = JUMP_TO_FALL;
     private int hesitate;            // ticks it clicks late after the next full charge (none at skill 1)
     private double aimYaw, aimPitch; // its aim error right now (degrees)
-    private int gapples, pearls, tnt;
+    private int pearls, tnt;
+    /** golden apples left (the squad sends a hurt bot with some out of the fight to eat) */
+    int gapples;
     private Location lastPos;
     private int stuckTicks;
     private Vector wander;
@@ -366,8 +369,13 @@ final class Bot {
 
         // golden apple when it gets low and has a moment (not again while the last one still heals)
         if (body.getHealth() < 8 && gapples > 0 && !body.hasPotionEffect(PotionEffectType.REGENERATION)
-                && (d > 4 || ticksToCharge() > 8)) {
+                && (d > 4 || ticksToCharge() > 8) && !bots.squad.stepsOut(this, d)) {
             startEating();
+            return;
+        }
+        Location post = bots.squad.post(this, t);  // waiting for its mates, or stepping out to eat
+        if (post != null) {
+            hold(post, t);
             return;
         }
         // a pearl after a target that runs off (sooner against a player known to run)
@@ -387,7 +395,7 @@ final class Bot {
 
         // ranged: archers at a distance, others now and then against someone out of reach
         boolean useRanged = faction.ranged != null && rangedCooldown == 0 && (
-                (faction.style == Faction.Style.ARCHER && d > 7)
+                (archer() && d > 7)
                         || (d > 10 && r.nextDouble() < 0.02 && body.hasLineOfSight(t))
                         || (cantReach() && d < 30)
                         || drawTicks > 0);
@@ -438,7 +446,7 @@ final class Bot {
             sprinting = false;
             body.setVelocity(body.getVelocity().setY(0.42));
         }
-        steer(want, speed);
+        steer(bots.squad.steer(this, t, want), speed);  // flanking, and not in its mates' way
 
         if (shieldTicks > 0 || !inReach(t)) {
             return;
@@ -726,11 +734,11 @@ final class Bot {
         }
         boolean seen = body.hasLineOfSight(t), level = Math.abs(t.getY() - body.getY()) < 1.5;
         boolean close = seen && level && d < 6;
-        boolean shooting = seen && level && faction.style == Faction.Style.ARCHER && faction.ranged != null && d > 7;
+        boolean shooting = seen && level && archer() && d > 7;
         if (close || shooting) {
             return false;
         }
-        Vector wp = nav.waypoint(t.getLocation());
+        Vector wp = nav.waypoint(bots.squad.goal(this, t));
         if (wp == null) {
             return false;
         }
@@ -739,6 +747,34 @@ final class Bot {
         face(wp.toLocation(world()).add(0, body.getEyeHeight(), 0), 30);
         nav.steer(wp, SPRINT);
         return true;
+    }
+
+    /** Does it fight from a distance: an archer, or the one covering its squad (with a ranged weapon)? */
+    private boolean archer() {
+        return faction.ranged != null && (faction.style == Faction.Style.ARCHER || bots.squad.covers(this));
+    }
+
+    /**
+     * Goes to the place the squad gave it (sprinting when far, else walking) and waits there, watching the target.
+     */
+    private void hold(Location post, LivingEntity t) {
+        lowerShield();
+        drawTicks = 0;
+        double far = horizontal(post);
+        sprinting = far > 6;
+        if (far < 1.5) {
+            face(t.getEyeLocation(), 15);
+            steer(new Vector(), 0);
+            return;
+        }
+        Vector wp = nav.waypoint(post);
+        Vector to = wp != null ? wp : post.toVector();
+        face(to.toLocation(world()).add(0, body.getEyeHeight(), 0), 30);
+        if (wp != null) {
+            nav.steer(wp, sprinting ? SPRINT : WALK);
+        } else {  // no way found: straight there, as far as it goes
+            steer(to.subtract(body.getLocation().toVector()), sprinting ? SPRINT : WALK);
+        }
     }
 
     private void move(Vector want, double speed, boolean jump) {

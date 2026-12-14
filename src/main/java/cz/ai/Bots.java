@@ -40,6 +40,8 @@ final class Bots {
     final Reputation reputation;
     final Profiles profiles;
     final NamespacedKey botKey, tntKey;
+    /** how the bots of a faction fight together */
+    final Squad squad = new Squad(this);
     /** replaced as a whole on /ai reload; volatile because the chat thread reads it too */
     volatile List<Faction> factions = List.of();
     private final Map<UUID, Bot> byEntity = new HashMap<>();
@@ -114,6 +116,7 @@ final class Bots {
 
     private void tick() {
         ticks++;
+        squad.tick();
         for (Bot b : all()) {
             if (!b.alive()) {
                 forget(b);
@@ -151,12 +154,15 @@ final class Bots {
         lonely.remove(b);
     }
 
-    /** Whom does this bot fight: the nearest player within 32 blocks that its faction is hostile to or that hit it. */
+    /**
+     * Whom does this bot fight: the nearest player within 32 blocks that its faction is hostile to or that hit it - or
+     * the one its mates fight ({@link Squad#focus}).
+     */
     LivingEntity pickTarget(Bot bot) {
         Location at = bot.body.getLocation();
         if (bot.target instanceof Player p && valid(p) && p.getWorld() == at.getWorld()
                 && p.getLocation().distanceSquared(at) < 48 * 48 && (hostile(p, bot) || bot.angryAt(p))) {
-            return p;  // stay on the one we fight
+            return squad.focus(bot, p);  // stay on the one we fight - unless more of its mates fight another
         }
         Player best = null;
         double bestD = 32 * 32;
@@ -170,14 +176,14 @@ final class Bots {
                 bestD = d;
             }
         }
-        return best;
+        return squad.focus(bot, best);
     }
 
     boolean hostile(Player p, Bot bot) {
         return reputation.hostile(p.getUniqueId(), bot.faction);
     }
 
-    private static boolean valid(Player p) {
+    static boolean valid(Player p) {
         return p.isValid() && !p.isDead() && (p.getGameMode() == GameMode.SURVIVAL || p.getGameMode() == GameMode.ADVENTURE);
     }
 
