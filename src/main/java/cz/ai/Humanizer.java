@@ -185,6 +185,11 @@ final class Humanizer {
         return new Step(dir, gait, gait == Gait.SPRINT, holding);
     }
 
+    /** Where it walks to (null before its first walk); Bot finds the way there with its Navigator. */
+    Location goal() {
+        return goal;
+    }
+
     /** It starts fighting: whatever it was doing stops (standing up, the food away). */
     void fightStarts() {
         if (eating > 0) {

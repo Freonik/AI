@@ -136,6 +136,14 @@ public final class AiPlugin extends JavaPlugin {
                                 .then(Commands.argument("y", DoubleArgumentType.doubleArg())
                                         .then(Commands.argument("z", DoubleArgumentType.doubleArg())
                                                 .executes(ctx -> spar(ctx, at(ctx))))))))
+                .then(Commands.literal("course").then(Commands.argument("faction", StringArgumentType.word()).suggests(factions)
+                        .then(Commands.argument("x", DoubleArgumentType.doubleArg())
+                                .then(Commands.argument("y", DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("z", DoubleArgumentType.doubleArg())
+                                                .then(Commands.argument("tx", DoubleArgumentType.doubleArg())
+                                                        .then(Commands.argument("ty", DoubleArgumentType.doubleArg())
+                                                                .then(Commands.argument("tz", DoubleArgumentType.doubleArg())
+                                                                        .executes(ctx -> duel(ctx, at(ctx), at(ctx, "tx", "ty", "tz"), true))))))))))
                 .then(Commands.literal("rep").then(Commands.argument("player", StringArgumentType.word()).suggests(players)
                         .executes(ctx -> rep(ctx, false))
                         .then(Commands.literal("reset").executes(ctx -> rep(ctx, true)))))
@@ -152,12 +160,16 @@ public final class AiPlugin extends JavaPlugin {
     }
 
     private static Location at(CommandContext<CommandSourceStack> ctx) {
+        return at(ctx, "x", "y", "z");
+    }
+
+    private static Location at(CommandContext<CommandSourceStack> ctx, String x, String y, String z) {
         World w = ctx.getSource().getLocation().getWorld();
         if (w == null) {
             w = Bukkit.getWorlds().getFirst();
         }
-        return new Location(w, DoubleArgumentType.getDouble(ctx, "x"), DoubleArgumentType.getDouble(ctx, "y"),
-                DoubleArgumentType.getDouble(ctx, "z"));
+        return new Location(w, DoubleArgumentType.getDouble(ctx, x), DoubleArgumentType.getDouble(ctx, y),
+                DoubleArgumentType.getDouble(ctx, z));
     }
 
     private Faction faction(CommandContext<CommandSourceStack> ctx) {
@@ -198,12 +210,20 @@ public final class AiPlugin extends JavaPlugin {
 
     /** A test fight: the faction's bot against a husk in iron armour with an iron sword; the result is logged. */
     private int spar(CommandContext<CommandSourceStack> ctx, Location at) {
+        return duel(ctx, at, at.clone().add(6, 0, 0), false);
+    }
+
+    /**
+     * The test fight, with the husk at a given place; on a course (/ai course) the husk stands still there (no AI),
+     * so the bot has to find its way to it - around walls, through gaps, up steps.
+     */
+    private int duel(CommandContext<CommandSourceStack> ctx, Location at, Location huskAt, boolean course) {
         Faction f = faction(ctx);
         if (f == null) {
             return 0;
         }
         Bot b = bots.spawn(f, at);
-        Husk husk = at.getWorld().spawn(at.clone().add(6, 0, 0), Husk.class, h -> {
+        Husk husk = at.getWorld().spawn(huskAt, Husk.class, h -> {
             EntityEquipment eq = h.getEquipment();
             eq.setHelmet(ItemStack.of(Material.IRON_HELMET));
             eq.setChestplate(ItemStack.of(Material.IRON_CHESTPLATE));
@@ -212,10 +232,12 @@ public final class AiPlugin extends JavaPlugin {
             eq.setItemInMainHand(ItemStack.of(Material.IRON_SWORD));
             h.setPersistent(false);
             h.setRemoveWhenFarAway(false);
+            h.setAI(!course);
         });
         b.forced = husk;
         husk.setTarget(b.body);
-        say(ctx, "Spar: " + b.name + " against a husk.");
+        String label = course ? "Course" : "Spar";
+        say(ctx, label + ": " + b.name + " against a husk.");
         BukkitTask[] task = new BukkitTask[1];
         int[] t = {0};
         task[0] = Bukkit.getScheduler().runTaskTimer(this, () -> {
@@ -226,8 +248,8 @@ public final class AiPlugin extends JavaPlugin {
             boolean botDown = !b.alive(), huskDown = !husk.isValid() || husk.isDead();
             if (botDown || huskDown || t[0] >= 1200) {
                 String result = huskDown && !botDown ? "won" : botDown && !huskDown ? "lost" : "no winner";
-                String line = String.format(Locale.ROOT, "Spar %s: %s in %d ticks (hits %d, crits %d, health %.1f, moved %.1f)",
-                        f.id, result, t[0], b.hitsDone, b.critsDone, botDown ? 0 : b.body.getHealth(),
+                String line = String.format(Locale.ROOT, "%s %s: %s in %d ticks (hits %d, crits %d, health %.1f, moved %.1f)",
+                        label, f.id, result, t[0], b.hitsDone, b.critsDone, botDown ? 0 : b.body.getHealth(),
                         b.body.getLocation().distance(at));
                 getLogger().info(line);
                 say(ctx, line);

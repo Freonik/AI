@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Starts a real Paper server (flat world) with the freshly built AI.jar and checks it: the factions load, bots
-# spawn, and each faction's bot wins a test fight (/ai spar) against a husk in iron armour. Also the data files (a
-# broken one is kept aside, scores survive a restart), /ai reload (a broken config.yml is refused, bots stay) and
-# player lookups that don't block.
+# spawn, each faction's bot wins a test fight (/ai spar) against a husk in iron armour, and bots find their way
+# through an obstacle course (/ai course) to a husk standing still behind walls, a fence and two steps. Also the
+# data files (a broken one is kept aside, scores survive a restart), /ai reload (a broken config.yml is refused,
+# bots stay) and player lookups that don't block.
 set -euo pipefail
 
 MC_VERSION="${MC_VERSION:-26.3}"
@@ -78,6 +79,46 @@ if wait_for 'Done (' 600; then
       [ "${hits:-0}" -ge 1 ] || fail "the $f bot never hit ($line)"
     else
       fail "no result of the $f test fight"
+    fi
+  done
+  # the obstacle course: a fence across the way, then a pen walled in 5 high with one 1x2 gap on the far side
+  # of the wall from the bot, and inside it two 1-block steps up to the husk's platform
+  i=0
+  for f in law royal_army null; do
+    X=$((i * 48)); Z=200
+    cmd "forceload add $((X - 16)) $((Z - 16)) $((X + 32)) $((Z + 16))"
+    i=$((i + 1))
+  done
+  sleep 5
+  i=0
+  for f in law royal_army null; do
+    X=$((i * 48)); Z=200
+    cmd "fill $((X + 2)) -60 $((Z - 5)) $((X + 2)) -60 $((Z + 5)) oak_fence"
+    cmd "fill $((X + 4)) -60 $((Z - 6)) $((X + 4)) -56 $((Z + 6)) stone"
+    cmd "fill $((X + 18)) -60 $((Z - 6)) $((X + 18)) -56 $((Z + 6)) stone"
+    cmd "fill $((X + 4)) -60 $((Z - 6)) $((X + 18)) -56 $((Z - 6)) stone"
+    cmd "fill $((X + 4)) -60 $((Z + 6)) $((X + 18)) -56 $((Z + 6)) stone"
+    cmd "fill $((X + 4)) -60 $((Z + 4)) $((X + 4)) -59 $((Z + 4)) air"
+    cmd "fill $((X + 9)) -60 $((Z - 5)) $((X + 9)) -60 $((Z + 5)) stone"
+    cmd "fill $((X + 10)) -60 $((Z - 5)) $((X + 17)) -59 $((Z + 5)) stone"
+    i=$((i + 1))
+  done
+  sleep 2
+  filled=$(grep -c 'Successfully filled' "$LOG" || true)
+  [ "$filled" -ge 24 ] || fail "the obstacle courses weren't built ($filled of 24 fills)"
+  i=0
+  for f in law royal_army null; do
+    X=$((i * 48)); Z=200
+    cmd "ai course $f $X.5 -60 $Z.5 $((X + 14)).5 -58 $Z.5"
+    i=$((i + 1))
+  done
+  for f in law royal_army null; do
+    if wait_for "Course $f: " 90; then
+      line=$(grep -o "Course $f: .*" "$LOG" | tail -1)
+      echo "::notice::$line"
+      echo "$line" | grep -q "won" || fail "the $f bot didn't get through the obstacle course: $line"
+    else
+      fail "no result of the $f obstacle course"
     fi
   done
   # a bot of each faction; a broken config.yml is refused, a good one reloaded, and the bots stay
