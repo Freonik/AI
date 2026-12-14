@@ -103,6 +103,8 @@ if wait_for 'Done (' 600; then
     i=$((i + 1))
   done
   sleep 2
+  filled=$(grep -c 'Successfully filled' "$LOG" || true)
+  [ "$filled" -ge 24 ] || fail "the obstacle courses weren't built ($filled of 24 fills)"
   i=0
   for f in law royal_army null; do
     X=$((i * 48)); Z=200
