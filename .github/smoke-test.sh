@@ -2,7 +2,8 @@
 # Starts a real Paper server (flat world) with the freshly built AI.jar and checks it: the factions load, bots
 # spawn, each faction's bot wins a test fight (/ai spar) against a husk in iron armour, a skill-1.0 bot beats a
 # skill-0.6 bot with the same gear in most duels (/ai duel), and bots find their way through an obstacle course
-# (/ai course) to a husk standing still behind walls, a fence and two steps. Also the data files (a broken one is
+# (/ai course) to a husk standing still behind walls, a fence and two steps, and the top players' techniques work
+# (/ai move: mace smash, spear, towering, potions, water clutch, dodging arrows, totem). Also the data files (a broken one is
 # kept aside, scores survive a restart), /ai reload (a broken config.yml is refused, bots stay) and player lookups
 # that don't block.
 set -euo pipefail
@@ -146,6 +147,54 @@ if wait_for 'Done (' 600; then
       fail "no result of the $f obstacle course"
     fi
   done
+  # the top players' techniques (/ai move hands out the kit), side by side a row further: a mace smash after a wind
+  # charge (the smash bonus counted as the game does), the spear, towering up to a husk on a 6-block pillar (and the
+  # tower taken down after), splash potions, the water clutch off a 20-block pillar, arrows sidestepped, a totem
+  MOVES="smash:null spear:null tower:law potions:law clutch:null dodge:null totem:null"
+  i=0
+  for m in $MOVES; do
+    X=$((i * 48)); Z=300
+    cmd "forceload add $((X - 16)) $((Z - 16)) $((X + 32)) $((Z + 16))"
+    i=$((i + 1))
+  done
+  sleep 5
+  i=0
+  for m in $MOVES; do
+    cmd "ai move ${m%%:*} ${m##*:} $((i * 48)).5 -60 300.5"
+    i=$((i + 1))
+  done
+  move_line() {  # the logged result of a move, e.g. "Smash null: ..."
+    local label="$1"
+    if wait_for "$label: " 120; then
+      grep -o "$label: .*" "$LOG" | tail -1
+    fi
+    return 0
+  }
+  num() { echo "$1" | grep -oE "$2 [0-9.]+" | grep -oE '[0-9.]+$' | head -1; }
+  line=$(move_line "Smash null"); echo "::notice::$line"
+  best=$(num "$line" best || true)
+  [ -n "$best" ] && awk -v b="$best" 'BEGIN {exit !(b >= 15)}' \
+    || fail "no mace smash of 15 or more after a wind charge: $line"
+  line=$(move_line "Spear null"); echo "::notice::$line"
+  echo "$line" | grep -q ": won" || fail "the spear bot didn't win: $line"
+  [ "$(( $(num "$line" 'spear charges' || echo 0) + $(num "$line" 'jabs' || echo 0) ))" -ge 1 ] \
+    || fail "the spear was never used: $line"
+  line=$(move_line "Tower law"); echo "::notice::$line"
+  echo "$line" | grep -q ": won" || fail "the bot didn't get the husk on the pillar: $line"
+  [ "$(num "$line" towered || echo 0)" -ge 2 ] || fail "the bot didn't tower up: $line"
+  [ "$(num "$line" left || echo 1)" = 0 ] || fail "the tower wasn't taken down: $line"
+  line=$(move_line "Potions law"); echo "::notice::$line"
+  [ "$(num "$line" potions || echo 0)" -ge 1 ] || fail "no splash potion thrown: $line"
+  line=$(move_line "Clutch null"); echo "::notice::$line"
+  [ "$(num "$line" clutches || echo 0)" = 1 ] || fail "no water clutch: $line"
+  awk -v h="$(num "$line" health || echo 0)" -v f="$(num "$line" fell || echo 0)" 'BEGIN {exit !(h >= 19.5 && f >= 19)}' \
+    || fail "the water clutch didn't save it from the 20-block fall: $line"
+  [ "$(num "$line" left || echo 1)" = 0 ] || fail "the water wasn't picked up again: $line"
+  line=$(move_line "Dodge null"); echo "::notice::$line"
+  [ -n "$line" ] && [ "$(num "$line" hit || echo 6)" -le 2 ] || fail "arrows weren't sidestepped: $line"
+  line=$(move_line "Totem null"); echo "::notice::$line"
+  echo "$line" | grep -q ": alive" && [ "$(num "$line" totems || echo 0)" = 1 ] \
+    || fail "the totem of undying didn't save the bot: $line"
   # a bot of each faction; a broken config.yml is refused, a good one reloaded, and the bots stay
   for f in law null soul_keepers; do cmd "ai spawn $f 0 -60 0"; done
   sleep 3

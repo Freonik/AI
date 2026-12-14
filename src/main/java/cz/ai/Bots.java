@@ -147,6 +147,7 @@ final class Bots {
     }
 
     void forget(Bot b) {
+        b.moves.cleanup();  // its water and tower blocks go with it
         byEntity.remove(b.body.getUniqueId());
         lonely.remove(b);
     }
