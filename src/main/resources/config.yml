@@ -9,7 +9,9 @@
 # same rings as Realmshift), nether (above y 0) or underworld (the nether below y 0).
 #
 # Items: "<material> [enchantment=level ...] [trim=<material>:<pattern>] [count=<n>]".
-# skill: 0-1, how sharp a fighter a bot is (reaction, aim, crits, blocking, timing).
+# skill: 0-1, how sharp a fighter a bot is: reaction time (2 ticks at 1.0, 5 at 0.6, 10 at 0), aim error, how often it
+#   goes for crits and how well it times them, how often it blocks, w-tap timing.
+# reach: the bots' melee reach in blocks, from the eyes to the target's hitbox (a player's is 3.0; default 2.8).
 # skin: a Minecraft player name whose skin the faction's bots wear (empty: the default skins).
 
 # how far down a player's reputation must drop for a faction to attack them
@@ -44,6 +46,7 @@ factions:
     skin: ''
     style: melee
     skill: 0.75
+    reach: 2.8
     always-hostile: false
     hunts-criminals: true
     gear:
@@ -67,6 +70,7 @@ factions:
     skin: ''
     style: archer
     skill: 0.6
+    reach: 2.8
     always-hostile: false
     hunts-criminals: false
     gear:
@@ -90,6 +94,7 @@ factions:
     skin: ''
     style: melee
     skill: 1.0
+    reach: 2.8
     always-hostile: false
     hunts-criminals: false
     gear:
@@ -113,6 +118,7 @@ factions:
     skin: ''
     style: fire
     skill: 0.85
+    reach: 2.8
     always-hostile: false
     hunts-criminals: false
     gear:
@@ -136,6 +142,7 @@ factions:
     skin: ''
     style: chaos
     skill: 1.0
+    reach: 2.8
     always-hostile: false
     hunts-criminals: false
     gear:
@@ -160,6 +167,7 @@ factions:
     skin: ''
     style: soul
     skill: 1.0
+    reach: 2.8
     always-hostile: true
     hunts-criminals: false
     gear:

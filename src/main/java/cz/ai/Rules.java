@@ -1,12 +1,18 @@
 package cz.ai;
 
+import io.papermc.paper.datacomponent.DataComponentTypes;
+import io.papermc.paper.datacomponent.item.Weapon;
+import io.papermc.paper.event.entity.EntityKnockbackEvent;
 import io.papermc.paper.event.player.AsyncChatEvent;
 import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.damage.DamageSource;
+import org.bukkit.damage.DamageType;
 import org.bukkit.entity.EnderPearl;
 import org.bukkit.entity.Entity;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
@@ -86,9 +92,11 @@ final class Rules implements Listener {
         Bot victim = bots.of(e.getEntity());
         Entity damager = e.getDamager();
         Bot shooterBot = damager instanceof Projectile pr && pr.getShooter() instanceof Entity s ? bots.of(s) : bots.of(damager);
-        // bots don't hurt each other (stray arrows, TNT)
+        // bots don't hurt each other (stray arrows, TNT) - except two set on each other (/ai duel)
         if (victim != null && (shooterBot != null || bots.marked(damager))) {
-            e.setCancelled(true);
+            if (shooterBot == null || victim.forced != shooterBot.body) {
+                e.setCancelled(true);
+            }
             return;
         }
         if (victim == null) {
@@ -150,6 +158,33 @@ final class Rules implements Listener {
         if (trap && b.target instanceof Player p && p.getLocation().distanceSquared(b.body.getLocation()) < 16 * 16
                 && bots.reputation.cheeseCounts(p.getUniqueId())) {
             bots.reputation.add(p.getUniqueId(), b.faction.id, rep("cheese", -10), "trap");
+        }
+    }
+
+    /**
+     * A bot's raised shield caught a hit from a weapon that disables blocking (an axe): the shield goes down for the
+     * weapon's time, as a player's would (the server only does that for players).
+     */
+    @SuppressWarnings("deprecation")  // DamageModifier.BLOCKING is the only way to see that the shield caught it
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onShieldHit(EntityDamageByEntityEvent e) {
+        Bot b = bots.of(e.getEntity());
+        if (b == null || !(e.getDamager() instanceof LivingEntity attacker) || attacker.getEquipment() == null
+                || e.getDamage(EntityDamageEvent.DamageModifier.BLOCKING) >= 0) {
+            return;
+        }
+        Weapon w = attacker.getEquipment().getItemInMainHand().getData(DataComponentTypes.WEAPON);
+        if (w != null && w.disableBlockingForSeconds() > 0) {
+            b.shieldDisabled(w.disableBlockingForSeconds());
+        }
+    }
+
+    /** Knockback reached a bot: it lets itself fly with it instead of walking over it. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onKnockback(EntityKnockbackEvent e) {
+        Bot b = bots.of(e.getEntity());
+        if (b != null) {
+            b.knockedBack();
         }
     }
 
@@ -271,7 +306,10 @@ final class Rules implements Listener {
         to.setPitch(b.body.getLocation().getPitch());
         pearl.remove();
         e.setCancelled(true);
+        // as a player's pearl: there, the fall forgotten, 5 damage
         b.body.teleport(to);
+        b.body.setFallDistance(0);
+        b.body.damage(5, DamageSource.builder(DamageType.ENDER_PEARL).build());
         b.body.getWorld().playSound(to, org.bukkit.Sound.ENTITY_PLAYER_TELEPORT, 1f, 1f);
     }
 

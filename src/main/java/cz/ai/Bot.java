@@ -1,11 +1,17 @@
 package cz.ai;
 
+import io.papermc.paper.datacomponent.DataComponentTypes;
+import io.papermc.paper.datacomponent.item.BlocksAttacks;
+import io.papermc.paper.datacomponent.item.ItemAttributeModifiers;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.Sound;
+import org.bukkit.Tag;
 import org.bukkit.World;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.block.Block;
 import org.bukkit.damage.DamageSource;
 import org.bukkit.damage.DamageType;
@@ -13,6 +19,7 @@ import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.AbstractArrow;
 import org.bukkit.entity.Arrow;
 import org.bukkit.entity.EnderPearl;
+import org.bukkit.entity.EntityType;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Mannequin;
 import org.bukkit.entity.Player;
@@ -33,35 +40,54 @@ import java.util.concurrent.ThreadLocalRandom;
  * alone unless they are hostile to its faction or attacked it; then it fights like a good PvP player - full-charge
  * hits, crits, sprint knockback and w-taps, strafing, shield blocks, axes against shields, bows, golden apples and
  * pearls - and picks its tactics from what the faction's bots learnt about that player.
+ * <p>
+ * Its hits follow a player's rules (vanilla 26.x): the weapon's own attack damage and speed attributes, the attack
+ * charge, sharpness / smite / bane / impaling, crits only while falling and not sprinting, sprint knockback on top of
+ * the knockback the hit itself gives, the target's invulnerability ticks, and a crosshair that has to be on the
+ * target. How sharp it is - reaction time, aim, crit and block rates - comes from its {@link #skill}.
  */
 final class Bot {
 
-    private static final double REACH = 3.0;
     private static final double WALK = 0.2, SPRINT = 0.28;
+    /** a player using an item (eating, drawing a bow, holding up a shield) moves at a fifth of the speed */
+    private static final double USING_ITEM = 0.2;
+    /** ticks from a jump (0.42 up) until the body starts falling - the earliest a crit can land */
+    private static final int JUMP_TO_FALL = 7;
+    /** how many ticks of the target it remembers (more than the slowest reaction) */
+    private static final int MEMORY = 16;
 
     final Faction faction;
     final Mannequin body;
     final String name;
     private final Bots bots;
     private final Location home;
+    /** 0-1, how sharp a fighter it is: the faction's skill unless set otherwise (/ai duel) */
+    double skill;
+    /** melee reach in blocks, from the eyes to the target's hitbox (a player's is 3.0) */
+    final double reach;
 
     /** whom it fights right now */
     LivingEntity target;
     /** players who attacked it, and until when it stays angry with them (ms) */
     private final java.util.Map<UUID, Long> angry = new java.util.HashMap<>();
-    /** a target set from outside (/ai spar), fought whatever the reputation */
+    /** a target set from outside (/ai spar, /ai duel), fought whatever the reputation */
     LivingEntity forced;
 
-    private int cooldown;            // ticks until a full-strength hit
+    private int attackTicker = 100;  // ticks since the last swing or weapon change (a player's attack strength ticker)
     private int age;
     private int strafeDir = 1, strafeTimer;
     private int shieldTicks;
+    private int shieldCooldown;      // ticks the shield stays disabled after an axe hit
     private int eatTicks;
     private int drawTicks;
     private int pearlCooldown, tntCooldown, rangedCooldown;
     private int wtap;                // ticks of backing off after a sprint hit
+    private int knocked = -1;        // ticks since knockback threw it (-1: on its feet)
     private boolean sprinting;
     private boolean critPlanned;
+    private boolean wantCrit = true; // rolled after each swing: go for a crit with the next one
+    private int critLead = JUMP_TO_FALL;
+    private double aimYaw, aimPitch; // its aim error right now (degrees)
     private int gapples, pearls, tnt;
     private Location lastPos;
     private int stuckTicks;
@@ -71,8 +97,14 @@ final class Bot {
     private int retreatWatch;
     private ItemStack held;          // what is in the main hand (weapon, axe, bow...)
 
-    /** for /ai spar */
-    int hitsDone, critsDone, ticksFighting;
+    /** What it saw of its target in one tick; it acts on what it saw {@link #reaction()} ticks ago. */
+    private record Glimpse(Vector at, boolean blocking, boolean drawing, boolean charged) {}
+
+    private final Glimpse[] seen = new Glimpse[MEMORY];
+    private int seenCount;
+
+    /** for /ai spar and /ai duel */
+    int hitsDone, critsDone, missed, ticksFighting, applesStarted, applesEaten;
 
     Bot(Bots bots, Faction faction, Mannequin body, String name) {
         this.bots = bots;
@@ -80,6 +112,8 @@ final class Bot {
         this.body = body;
         this.name = name;
         this.home = body.getLocation();
+        this.skill = faction.skill;
+        this.reach = faction.reach;
         this.gapples = faction.gapples;
         this.pearls = faction.pearls;
         this.tnt = faction.tnt;
@@ -110,14 +144,43 @@ final class Bot {
         return target != null && (stuckTicks > 40 || targetAbove());
     }
 
+    /**
+     * The server just knocked it back (a hit, a shield it ran into, an explosion). Like a player it flies with it:
+     * until it lands it only steers a little, instead of setting its own speed over the knockback.
+     */
+    void knockedBack() {
+        knocked = 0;
+    }
+
+    /** An axe (or another weapon that disables blocking) hit its raised shield: the shield is down for a while. */
+    void shieldDisabled(float seconds) {
+        BlocksAttacks b = faction.offhand == null ? null : faction.offhand.getData(DataComponentTypes.BLOCKS_ATTACKS);
+        int ticks = Math.round(seconds * 20 * (b == null ? 1 : b.disableCooldownScale()));
+        if (ticks > 0) {
+            lowerShield();
+            shieldCooldown = ticks;
+            body.getWorld().playSound(body.getLocation(), Sound.ITEM_SHIELD_BREAK, 1f, 0.8f + 0.4f * (float) Math.random());
+        }
+    }
+
+    /** How charged its swing is, 0-1, as a player's attack strength scale. */
+    float charge(float adjustTicks) {
+        double delay = attackDelay(held);
+        return (float) Math.max(0, Math.min(1, (attackTicker + adjustTicks) / delay));
+    }
+
     // ------------------------------------------------------------------ every tick
 
     void tick() {
         age++;
-        cooldown = Math.max(0, cooldown - 1);
+        attackTicker++;
         pearlCooldown = Math.max(0, pearlCooldown - 1);
         tntCooldown = Math.max(0, tntCooldown - 1);
         rangedCooldown = Math.max(0, rangedCooldown - 1);
+        shieldCooldown = Math.max(0, shieldCooldown - 1);
+        if (knocked >= 0 && (++knocked > 2 && body.isOnGround() || knocked > 30)) {
+            knocked = -1;  // back on its feet
+        }
         trackStuck();
         LivingEntity t = forced != null && forced.isValid() && !forced.isDead() ? forced : bots.pickTarget(this);
         if (t != target) {
@@ -127,6 +190,10 @@ final class Bot {
             target = t;
             lastTargetDistance = -1;
             critPlanned = false;
+            seenCount = 0;
+        }
+        if (target != null) {
+            look(target);
         }
         if (eatTicks > 0) {
             eat();
@@ -175,27 +242,94 @@ final class Bot {
         move(to, WALK * 0.8, true);
     }
 
+    // ------------------------------------------------------------------ what it sees
+
+    /** Ticks between something happening and the bot acting on it: 2 (100 ms) at skill 1, 5 at 0.6, 10 at 0. */
+    int reaction() {
+        return (int) Math.round(2 + 8 * (1 - skill));
+    }
+
+    /** Remembers what the target is doing this tick. */
+    private void look(LivingEntity t) {
+        seen[Math.floorMod(age, MEMORY)] = new Glimpse(t.getLocation().toVector(), blocking(t),
+                t.isHandRaised() && isRanged(t.getActiveItem()), charged(t));
+        seenCount++;
+    }
+
+    /** What it saw of the target that many ticks ago (the oldest it has, if it has seen less). */
+    private Glimpse seen(int ago) {
+        int a = Math.min(ago, Math.min(seenCount, MEMORY) - 1);
+        return seen[Math.floorMod(age - Math.max(0, a), MEMORY)];
+    }
+
+    /**
+     * How the target moved per tick, that many ticks ago, from where it saw it (a player's velocity on the server
+     * isn't how they move).
+     */
+    private Vector motion(int ago) {
+        Vector a = seen(ago).at(), b = seen(ago + 2).at();
+        return a.clone().subtract(b).multiply(0.5);
+    }
+
+    /** Is it blocking with a shield (raised long enough to block)? */
+    static boolean blocking(LivingEntity e) {
+        if (e instanceof Player p) {
+            return p.isBlocking();
+        }
+        if (!e.isHandRaised()) {
+            return false;
+        }
+        BlocksAttacks b = e.getActiveItem().getData(DataComponentTypes.BLOCKS_ATTACKS);
+        return b != null && e.getActiveItemUsedTime() >= b.blockDelaySeconds() * 20;
+    }
+
+    /** Is its swing charged - a hit could come any moment? */
+    private boolean charged(LivingEntity e) {
+        if (e instanceof Player p) {
+            return p.getAttackCooldown() > 0.9f;
+        }
+        Bot other = bots.of(e);
+        return other == null || other.charge(0.5f) > 0.9f;
+    }
+
+    /**
+     * Where it aims: where it saw the target {@link #reaction()} ticks ago, led by the target's motion (the sharper,
+     * the closer to where it is now), plus its aim error.
+     */
+    private Location aimPoint(LivingEntity t) {
+        int late = reaction();
+        Vector at = seen(late).at().clone().add(motion(late).multiply(late * skill)).add(new Vector(0, t.getHeight() * 0.8, 0));
+        Location eye = body.getEyeLocation();
+        Vector rel = at.subtract(eye.toVector());
+        rel.rotateAroundY(Math.toRadians(aimYaw));
+        rel.setY(rel.getY() + Math.hypot(rel.getX(), rel.getZ()) * Math.tan(Math.toRadians(aimPitch)));
+        return eye.add(rel);
+    }
+
     // ------------------------------------------------------------------ war
 
     private void fight(LivingEntity t) {
         Profiles.Profile p = t instanceof Player pl ? bots.profiles.of(pl.getUniqueId()) : null;
         double conf = p == null ? 0 : p.confidence();
-        double skill = faction.skill;
         ThreadLocalRandom r = ThreadLocalRandom.current();
         Location me = body.getLocation();
         double d = horizontal(t.getLocation());
         Vector toTarget = t.getLocation().toVector().subtract(me.toVector()).setY(0);
         Vector dir = toTarget.lengthSquared() < 1e-6 ? new Vector(1, 0, 0) : toTarget.clone().normalize();
         Vector side = new Vector(-dir.getZ(), 0, dir.getX());
-        boolean targetBlocking = t instanceof Player pl && pl.isBlocking();
-        boolean targetDrawing = t instanceof Player pl && pl.isHandRaised() && isRanged(pl.getActiveItem());
+        Glimpse late = seen(reaction());  // what it has taken in by now
 
         if (p != null && age % 5 == 0) {
             learn(p, (Player) t, dir, d);
         }
+        if (age % 6 == 0) {  // the hand isn't steady: a new aim error now and then (none at skill 1)
+            aimYaw = r.nextGaussian() * 6 * (1 - skill);
+            aimPitch = r.nextGaussian() * 3 * (1 - skill);
+        }
 
-        // golden apple when it gets low and has a moment
-        if (body.getHealth() < 8 && gapples > 0 && (d > 4 || cooldown > 8)) {
+        // golden apple when it gets low and has a moment (not again while the last one still heals)
+        if (body.getHealth() < 8 && gapples > 0 && !body.hasPotionEffect(PotionEffectType.REGENERATION)
+                && (d > 4 || ticksToCharge() > 8)) {
             startEating();
             return;
         }
@@ -216,32 +350,16 @@ final class Bot {
                         || (cantReach() && d < 30)
                         || drawTicks > 0);
         if (useRanged) {
-            shoot(t, d, dir, side, p);
+            shoot(t, d, dir, side);
             return;
         }
         drawTicks = 0;
 
         // melee: an axe against a raised shield (and as the main weapon against a shield user)
-        boolean axe = faction.axe != null && (targetBlocking || (p != null && p.shieldRate() * conf > 0.45));
+        boolean axe = faction.axe != null && (late.blocking() || (p != null && p.shieldRate() * conf > 0.45));
         setHeld(axe ? faction.axe : faction.weapon);
         face(aimPoint(t), 25 + 45 * skill);
-
-        // the shield: up while the target's swing is charged or it draws a bow, down just before our own hit
-        boolean hasShield = faction.offhand != null && faction.offhand.getType() == Material.SHIELD;
-        if (hasShield) {
-            boolean threat = (t instanceof Player pl && pl.getAttackCooldown() > 0.85 && d < 4.2)
-                    || (targetDrawing && d > 5);
-            double blockSkill = skill * (0.35 + 0.5 * (p == null ? 0.3 : p.critRate() * conf + 0.2));
-            if (shieldTicks > 0) {
-                shieldTicks--;
-                if (shieldTicks == 0 || cooldown <= 2 || !threat) {
-                    lowerShield();
-                }
-            } else if (threat && cooldown > 4 && r.nextDouble() < blockSkill * 0.25) {
-                body.startUsingItem(EquipmentSlot.OFF_HAND);
-                shieldTicks = 8 + r.nextInt(10);
-            }
-        }
+        shield(d, late, p, r);
 
         // where to go: in, around (strafing), and a step back after a sprint hit
         if (--strafeTimer <= 0) {
@@ -249,7 +367,7 @@ final class Bot {
             strafeDir = bias > 0.3 ? -1 : bias < -0.3 ? 1 : (r.nextBoolean() ? 1 : -1);
             strafeTimer = 15 + r.nextInt(30);
         }
-        double keep = 2.6 + (p != null && p.spamRate() * conf > 0.5 ? 0.4 : 0);
+        double keep = reach - 0.3 + (p != null && p.spamRate() * conf > 0.5 ? 0.4 : 0);
         Vector want;
         double speed;
         if (wtap > 0) {
@@ -260,98 +378,164 @@ final class Bot {
         } else if (d > keep + 0.6) {
             want = dir.clone().add(side.clone().multiply(d < 8 ? strafeDir * 0.35 : 0));
             speed = SPRINT;
-            sprinting = true;
+            sprinting = !critPlanned;  // a crit needs the sprint let go
         } else {
             want = side.clone().multiply(strafeDir).add(dir.clone().multiply(d < keep - 0.5 ? -0.5 : 0.2));
             speed = SPRINT * 0.85;
         }
         if (shieldTicks > 0) {
-            speed *= 0.4;  // walking with a raised shield is slow
+            speed *= USING_ITEM;
             sprinting = false;
         }
 
-        // a jump for a critical hit when the swing is nearly charged
-        double critChance = 0.35 + 0.6 * skill;
-        if (!critPlanned && body.isOnGround() && cooldown <= 5 && d < REACH + 1.2 && shieldTicks == 0
-                && r.nextDouble() < critChance) {
+        // a jump for a critical hit, timed so that it starts falling as the swing becomes fully charged
+        int ready = ticksToCharge();
+        if (wantCrit && !critPlanned && knocked < 0 && body.isOnGround() && !body.isInWater() && !body.isClimbing()
+                && shieldTicks == 0 && d < reach + 1.2 && ready >= 2 && ready <= critLead) {
             critPlanned = true;
-            Vector v = body.getVelocity();
-            body.setVelocity(v.setY(0.42));
+            sprinting = false;
+            body.setVelocity(body.getVelocity().setY(0.42));
         }
-        move(want, speed, true);
+        steer(want, speed);
 
-        // the hit: full charge, in reach, target not still invulnerable; falling for a crit when one was planned
-        if (cooldown == 0 && inReach(t) && t.getNoDamageTicks() <= 10 && shieldTicks == 0) {
-            boolean falling = !body.isOnGround() && body.getVelocity().getY() < -0.05;
-            boolean rising = !body.isOnGround() && body.getVelocity().getY() >= -0.05;
-            if (critPlanned && rising && d < REACH) {
-                return;  // wait for the top of the jump
+        if (shieldTicks > 0 || !inReach(t)) {
+            return;
+        }
+        // an axe against a raised shield disables it whatever the charge: swap and swing, as players do
+        if (late.blocking() && isAxe(held) && attackTicker >= reaction()) {
+            swing(t);
+            return;
+        }
+        // the hit: full charge, the target past its invulnerability; for a planned crit, only once falling
+        if (ready == 0 && t.getNoDamageTicks() <= t.getMaximumNoDamageTicks() / 2) {
+            if (critPlanned && !body.isOnGround() && body.getFallDistance() <= 0) {
+                return;  // still going up
             }
-            hit(t, falling, targetBlocking && axe, p);
+            swing(t);
         }
     }
 
-    private void hit(LivingEntity t, boolean crit, boolean breakShield, Profiles.Profile p) {
-        ItemStack w = held;
-        double dmg = damage(w);
+    /** Moves as it wants - unless knockback is carrying it, when it only steers in the air like a player. */
+    private void steer(Vector want, double speed) {
+        if (knocked < 0) {
+            move(want, speed, true);
+        } else if (want.lengthSquared() > 1e-6) {
+            // a player's air control: 0.02 a tick (0.026 sprinting) along what they press; drag is the server's
+            body.setVelocity(body.getVelocity().add(want.clone().setY(0).normalize().multiply(sprinting ? 0.026 : 0.02)));
+        }
+    }
+
+    /** The shield: up while the target's swing is charged or it draws a bow, down just before its own hit. */
+    private void shield(double d, Glimpse late, Profiles.Profile p, ThreadLocalRandom r) {
+        if (faction.offhand == null || faction.offhand.getData(DataComponentTypes.BLOCKS_ATTACKS) == null) {
+            return;
+        }
+        if (shieldCooldown > 0) {
+            lowerShield();
+            return;
+        }
+        boolean threat = (late.charged() && d < reach + 1.5) || (late.drawing() && d > 5);
+        double conf = p == null ? 0 : p.confidence();
+        double blockSkill = skill * skill * (0.35 + 0.5 * (p == null ? 0.3 : p.critRate() * conf + 0.2));
+        if (shieldTicks > 0) {
+            shieldTicks--;
+            if (shieldTicks == 0 || ticksToCharge() <= 2 || !threat) {
+                lowerShield();
+            }
+        } else if (threat && ticksToCharge() > 4 && r.nextDouble() < blockSkill * 0.25) {
+            body.startUsingItem(EquipmentSlot.OFF_HAND);
+            shieldTicks = 8 + r.nextInt(10);
+        }
+    }
+
+    /**
+     * A swing at the target, as a player's attack: it lands only if the crosshair is on the target's hitbox within
+     * reach; a miss still uses up the charge. Damage: the weapon's attack damage scaled by the charge, the enchantment
+     * bonus, x1.5 on a crit (falling, not sprinting...). The damage call gives the hit's own knockback (0.4); a
+     * charged sprint hit and the knockback enchantment add theirs on top, in the direction it faces.
+     */
+    private void swing(LivingEntity t) {
+        body.swingMainHand();
+        float scale = charge(0.5f);
+        boolean full = scale > 0.9f;
+        boolean crit = full && canCrit();
+        boolean sprintHit = full && sprinting;
+        attackTicker = 0;
+        critPlanned = false;
+        ThreadLocalRandom r = ThreadLocalRandom.current();
+        wantCrit = r.nextDouble() < 0.15 + 0.8 * skill;
+        critLead = JUMP_TO_FALL + (int) Math.round(r.nextGaussian() * 3 * (1 - skill));
+        if (!onTarget(t)) {
+            missed++;
+            return;
+        }
+        Profiles.Profile p = t instanceof Player pl ? bots.profiles.of(pl.getUniqueId()) : null;
+        double dmg = attackDamage(held, body) * (0.2 + scale * scale * 0.8);
         if (crit) {
             dmg *= 1.5;
             critsDone++;
         }
-        body.swingMainHand();
-        if (breakShield && t instanceof Player pl) {
-            pl.setCooldown(Material.SHIELD, 100);
-            pl.clearActiveItem();
-            t.getWorld().playSound(t.getLocation(), Sound.ITEM_SHIELD_BREAK, 1f, 1f);
-        }
-        boolean blocked = t instanceof Player pl && pl.isBlocking();
-        double before = t.getHealth();
+        dmg += enchantBonus(held, t.getType()) * scale;
+        boolean blocked = blocking(t);
+        double health = t.getHealth(), absorption = t.getAbsorptionAmount();
         DamageSource src = DamageSource.builder(DamageType.MOB_ATTACK).withCausingEntity(body).withDirectEntity(body).build();
         t.damage(dmg, src);
-        if (sprinting && !blocked) {
-            Vector away = t.getLocation().toVector().subtract(body.getLocation().toVector());
-            t.knockback(0.5, -away.getX(), -away.getZ());
-            wtap = 3 + ThreadLocalRandom.current().nextInt(3);
+        boolean hurt = t.isDead() || t.getHealth() < health || t.getAbsorptionAmount() < absorption;
+        if (hurt) {
+            double extra = level(held, Enchantment.KNOCKBACK) + (sprintHit ? 1 : 0);
+            if (extra > 0) {
+                double yaw = Math.toRadians(body.getLocation().getYaw());
+                t.knockback(extra * 0.5, Math.sin(yaw), -Math.cos(yaw));
+                body.setVelocity(body.getVelocity().multiply(new Vector(0.6, 1, 0.6)));
+            }
+            int fire = level(held, Enchantment.FIRE_ASPECT);
+            if (fire > 0) {
+                t.setFireTicks(Math.max(t.getFireTicks(), 80 * fire));
+            }
+            if (faction.style == Faction.Style.SOUL) {
+                t.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 0));
+                t.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 50, 0));
+            }
+            if (crit) {
+                t.getWorld().spawnParticle(Particle.CRIT, t.getLocation().add(0, 1, 0), 12, 0.3, 0.4, 0.3, 0.1);
+            }
         }
-        int fire = level(w, Enchantment.FIRE_ASPECT);
-        if (fire > 0) {
-            t.setFireTicks(Math.max(t.getFireTicks(), 80 * fire));
-        }
-        if (faction.style == Faction.Style.SOUL) {
-            t.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, 40, 0));
-            t.addPotionEffect(new PotionEffect(PotionEffectType.WITHER, 50, 0));
-        }
-        if (crit) {
-            t.getWorld().spawnParticle(Particle.CRIT, t.getLocation().add(0, 1, 0), 12, 0.3, 0.4, 0.3, 0.1);
+        if (sprintHit) {  // the sprint ends with the hit; let go of forward a moment to sprint again (w-tap)
+            sprinting = false;
+            wtap = 2 + r.nextInt(2) + (int) Math.round(3 * (1 - skill));
         }
         if (p != null) {
             if (blocked) {
                 p.blocked++;
-            } else if (t.getHealth() < before || t.isDead()) {
+            } else if (hurt) {
                 p.hitsTaken++;
             }
         }
         hitsDone++;
-        cooldown = cooldownTicks(w);
-        critPlanned = false;
-        sprinting = false;
+    }
+
+    /** A player's crit: falling, not on the ground, not climbing, in water, blind, riding or sprinting. */
+    private boolean canCrit() {
+        return body.getFallDistance() > 0 && !body.isOnGround() && !body.isClimbing() && !body.isInWater()
+                && !body.hasPotionEffect(PotionEffectType.BLINDNESS) && !body.isInsideVehicle() && !sprinting;
     }
 
     // ------------------------------------------------------------------ the extras
 
-    private void shoot(LivingEntity t, double d, Vector dir, Vector side, Profiles.Profile p) {
+    private void shoot(LivingEntity t, double d, Vector dir, Vector side) {
         lowerShield();
         setHeld(faction.ranged);
         boolean crossbow = faction.ranged.getType() == Material.CROSSBOW;
-        int draw = crossbow ? Math.max(5, 25 - 5 * level(faction.ranged, Enchantment.QUICK_CHARGE)) : 20;
-        face(aimPoint(t), 30 + 40 * faction.skill);
+        int draw = crossbow ? Math.max(0, 25 - 5 * level(faction.ranged, Enchantment.QUICK_CHARGE)) : 20;
+        face(aimPoint(t), 30 + 40 * skill);
         if (drawTicks == 0) {
             body.startUsingItem(EquipmentSlot.HAND);
         }
         drawTicks++;
-        // keep a distance while drawing, sideways
+        sprinting = false;
+        // keep a distance while drawing, sideways (slowly: the bow is in use)
         Vector want = side.clone().multiply(strafeDir).add(dir.clone().multiply(d < 8 ? -0.6 : d > 18 ? 0.6 : 0));
-        move(want, WALK, true);
+        steer(want, WALK * USING_ITEM);
         if (drawTicks < draw) {
             return;
         }
@@ -359,17 +543,18 @@ final class Bot {
         drawTicks = 0;
         rangedCooldown = crossbow ? 15 : 8;
         int arrows = crossbow && level(faction.ranged, Enchantment.MULTISHOT) > 0 ? 3 : 1;
-        double speed = crossbow ? 3.15 : 3.0;
+        double speed = crossbow ? 3.15 : 3.0;  // a fully drawn bow, a crossbow
+        int power = level(faction.ranged, Enchantment.POWER);
         for (int i = 0; i < arrows; i++) {
-            Vector v = lead(t, speed);
+            Vector v = lead(t, speed, 0.05);
             if (i > 0) {
                 v.rotateAroundY(Math.toRadians(i == 1 ? 10 : -10));
             }
             Arrow a = body.launchProjectile(Arrow.class, v);
             a.setShooter(body);
             a.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
-            a.setDamage(2.0 + 0.5 * level(faction.ranged, Enchantment.POWER) + (level(faction.ranged, Enchantment.POWER) > 0 ? 0.5 : 0));
-            a.setCritical(true);
+            a.setDamage(2.0 + (power > 0 ? 0.5 * power + 0.5 : 0));
+            a.setCritical(true);  // a full draw / a crossbow
             if (level(faction.ranged, Enchantment.FLAME) > 0) {
                 a.setFireTicks(100);
             }
@@ -377,24 +562,32 @@ final class Bot {
         body.getWorld().playSound(body.getLocation(), crossbow ? Sound.ITEM_CROSSBOW_SHOOT : Sound.ENTITY_ARROW_SHOOT, 1f, 1f);
     }
 
-    /** Where to send a projectile of that speed to meet the target (its motion and the drop). */
-    private Vector lead(LivingEntity t, double speed) {
+    /**
+     * Where to send a projectile of that speed and gravity to meet the target: the target's motion as it saw it,
+     * the drop, its own aim error and a player's throwing spread (inaccuracy 1).
+     */
+    private Vector lead(LivingEntity t, double speed, double gravity) {
         Location from = body.getEyeLocation();
-        Vector aim = t.getLocation().add(0, t.getHeight() * 0.6, 0).toVector();
+        int late = reaction();
+        Vector aim = seen(late).at().clone().add(new Vector(0, t.getHeight() * 0.6, 0));
         double dist = aim.distance(from.toVector());
         double ticks = dist / speed;
-        aim.add(t.getVelocity().clone().setY(0).multiply(ticks * (0.6 + 0.4 * faction.skill)));
-        aim.add(new Vector(0, 0.025 * ticks * ticks, 0));  // gravity
-        double miss = (1 - faction.skill) * 0.08 * dist / 10;
+        aim.add(motion(late).setY(0).multiply(late * skill + ticks * (0.6 + 0.4 * skill)));
+        aim.add(new Vector(0, 0.5 * gravity * ticks * ticks, 0));
+        double miss = (1 - skill) * 0.08 * dist / 10;
         ThreadLocalRandom r = ThreadLocalRandom.current();
         aim.add(new Vector(r.nextGaussian() * miss, r.nextGaussian() * miss, r.nextGaussian() * miss));
-        return aim.subtract(from.toVector()).normalize().multiply(speed);
+        Vector v = aim.subtract(from.toVector()).normalize();
+        double spread = 0.0172275;
+        v.add(new Vector(spread * (r.nextDouble() - r.nextDouble()), spread * (r.nextDouble() - r.nextDouble()),
+                spread * (r.nextDouble() - r.nextDouble())));
+        return v.multiply(speed);
     }
 
     private void throwPearl(LivingEntity t) {
         pearls--;
         pearlCooldown = 200;
-        Vector v = lead(t, 1.5);
+        Vector v = lead(t, 1.5, 0.03);
         EnderPearl pearl = body.launchProjectile(EnderPearl.class, v);
         pearl.setShooter(body);
         bots.pearlOf(pearl, this);
@@ -416,31 +609,33 @@ final class Bot {
         bomb.getLocation();
     }
 
+    /** Starts eating a golden apple; the server finishes it as a player's (1.6 s, Regeneration II, Absorption). */
     private void startEating() {
         lowerShield();
         drawTicks = 0;
+        sprinting = false;
         gapples--;
-        eatTicks = 32;
+        applesStarted++;
+        eatTicks = 40;  // a safety limit; eating takes 32 ticks
         setHeld(ItemStack.of(Material.GOLDEN_APPLE));
         body.startUsingItem(EquipmentSlot.HAND);
     }
 
     private void eat() {
         eatTicks--;
-        if (target != null) {  // back off while eating
+        if (target != null) {  // back off while eating, slowly (the apple is in use)
             Vector away = body.getLocation().toVector().subtract(target.getLocation().toVector()).setY(0);
             if (away.lengthSquared() > 1e-6) {
-                move(away.normalize().add(new Vector(-away.getZ(), 0, away.getX()).normalize().multiply(strafeDir * 0.5)), WALK, true);
+                steer(away.normalize().add(new Vector(-away.getZ(), 0, away.getX()).normalize().multiply(strafeDir * 0.5)),
+                        WALK * USING_ITEM);
             }
         }
-        if (eatTicks % 4 == 0) {
-            body.getWorld().playSound(body.getLocation(), Sound.ENTITY_GENERIC_EAT, 0.6f, 1f);
-        }
-        if (eatTicks == 0) {
+        if (!body.hasActiveItem() || eatTicks == 0) {  // eaten (or interrupted)
+            eatTicks = 0;
             body.clearActiveItem();
-            body.addPotionEffect(new PotionEffect(PotionEffectType.REGENERATION, 100, 1));
-            body.addPotionEffect(new PotionEffect(PotionEffectType.ABSORPTION, 2400, 0));
-            body.getWorld().playSound(body.getLocation(), Sound.ENTITY_PLAYER_BURP, 0.6f, 1f);
+            if (body.hasPotionEffect(PotionEffectType.ABSORPTION)) {
+                applesEaten++;
+            }
             setHeld(faction.weapon);
         }
     }
@@ -451,7 +646,7 @@ final class Bot {
     private void learn(Profiles.Profile p, Player pl, Vector dir, double d) {
         p.samples++;
         p.distance += (d - p.distance) * 0.02;
-        Vector v = pl.getVelocity();
+        Vector v = motion(0);
         double lateral = v.getX() * -dir.getZ() + v.getZ() * dir.getX();
         if (Math.abs(lateral) > 0.05) {
             if (lateral > 0) {
@@ -543,17 +738,22 @@ final class Bot {
         return a;
     }
 
-    private Location aimPoint(LivingEntity t) {
-        return t.getLocation().add(0, t.getHeight() * 0.8, 0);
-    }
-
+    /** Is the target's hitbox within its reach (would a player click now)? */
     private boolean inReach(LivingEntity t) {
         Vector eye = body.getEyeLocation().toVector();
         BoundingBox bb = t.getBoundingBox();
         double x = Math.max(bb.getMinX(), Math.min(eye.getX(), bb.getMaxX()));
         double y = Math.max(bb.getMinY(), Math.min(eye.getY(), bb.getMaxY()));
         double z = Math.max(bb.getMinZ(), Math.min(eye.getZ(), bb.getMaxZ()));
-        return eye.distanceSquared(new Vector(x, y, z)) <= REACH * REACH && body.hasLineOfSight(t);
+        return eye.distanceSquared(new Vector(x, y, z)) <= reach * reach && body.hasLineOfSight(t);
+    }
+
+    /** Is its crosshair on the target's hitbox, within reach (a player's hit test)? */
+    private boolean onTarget(LivingEntity t) {
+        Location eye = body.getEyeLocation();
+        BoundingBox bb = t.getBoundingBox();
+        Vector from = eye.toVector();
+        return (bb.contains(from) || bb.rayTrace(from, eye.getDirection(), reach) != null) && body.hasLineOfSight(t);
     }
 
     private double horizontal(Location l) {
@@ -568,6 +768,7 @@ final class Bot {
         }
     }
 
+    /** Puts an item in the main hand; like a player's, a new item starts its attack charge from zero. */
     private void setHeld(ItemStack item) {
         if (item == null) {
             return;
@@ -576,53 +777,94 @@ final class Bot {
             held = item.clone();
             EntityEquipment eq = body.getEquipment();
             eq.setItemInMainHand(held);
+            attackTicker = 0;
         }
+    }
+
+    /** Ticks until its swing is fully charged. */
+    private int ticksToCharge() {
+        return Math.max(0, cooldownTicks(held) - attackTicker);
     }
 
     static boolean isRanged(ItemStack i) {
         return i != null && (i.getType() == Material.BOW || i.getType() == Material.CROSSBOW || i.getType() == Material.TRIDENT);
     }
 
+    static boolean isAxe(ItemStack i) {
+        return i != null && i.getData(DataComponentTypes.WEAPON) != null
+                && i.getData(DataComponentTypes.WEAPON).disableBlockingForSeconds() > 0;
+    }
+
     static int level(ItemStack i, Enchantment e) {
         return i == null ? 0 : i.getEnchantmentLevel(e);
     }
 
-    /** A weapon's hit, as a player's (base damage of the item, sharpness). */
-    static double damage(ItemStack i) {
-        if (i == null) {
-            return 1;
+    // ------------------------------------------------------------------ a player's weapon maths
+
+    /**
+     * A player's attribute with this item in the main hand: the player's base value and the item's own modifiers
+     * (vanilla order: add, then multiply the base, then multiply the total), plus {@code add} (potion effects).
+     */
+    private static double attribute(ItemStack i, Attribute a, double base, double add) {
+        double sum = base + add, mulBase = 0, mulTotal = 1;
+        ItemAttributeModifiers mods = i == null ? null : i.getData(DataComponentTypes.ATTRIBUTE_MODIFIERS);
+        if (mods != null) {
+            for (ItemAttributeModifiers.Entry e : mods.modifiers()) {
+                if (!e.attribute().equals(a) || !e.getGroup().test(EquipmentSlot.HAND)) {
+                    continue;
+                }
+                AttributeModifier m = e.modifier();
+                switch (m.getOperation()) {
+                    case ADD_NUMBER -> sum += m.getAmount();
+                    case ADD_SCALAR -> mulBase += m.getAmount();
+                    case MULTIPLY_SCALAR_1 -> mulTotal *= 1 + m.getAmount();
+                }
+            }
         }
-        String n = i.getType().name();
-        double base;
-        if (n.endsWith("_SWORD")) {
-            base = n.startsWith("NETHERITE") ? 8 : n.startsWith("DIAMOND") ? 7 : n.startsWith("IRON") ? 6
-                    : n.startsWith("STONE") || n.startsWith("COPPER") ? 5 : 4;
-        } else if (n.endsWith("_AXE")) {
-            base = n.startsWith("NETHERITE") ? 10 : n.startsWith("DIAMOND") || n.startsWith("IRON") ? 9
-                    : n.startsWith("STONE") || n.startsWith("COPPER") ? 9 : 7;
-        } else if (n.equals("MACE")) {
-            base = 6;
-        } else if (n.equals("TRIDENT")) {
-            base = 9;
-        } else {
-            base = 1;
-        }
-        int sharp = level(i, Enchantment.SHARPNESS);
-        return base + (sharp > 0 ? 0.5 * sharp + 0.5 : 0);
+        return (sum + sum * mulBase) * mulTotal;
     }
 
-    /** Ticks a weapon needs to recharge, as a player's. */
-    static int cooldownTicks(ItemStack i) {
-        if (i == null) {
-            return 5;
+    /** A player's attack damage with this item (base 1), with Strength (+3 a level) and Weakness (-4 a level). */
+    static double attackDamage(ItemStack i, LivingEntity holder) {
+        double effects = 0;
+        if (holder != null) {
+            PotionEffect s = holder.getPotionEffect(PotionEffectType.STRENGTH), w = holder.getPotionEffect(PotionEffectType.WEAKNESS);
+            effects += s == null ? 0 : 3 * (s.getAmplifier() + 1);
+            effects -= w == null ? 0 : 4 * (w.getAmplifier() + 1);
         }
-        String n = i.getType().name();
-        if (n.endsWith("_SWORD")) return 13;
-        if (n.equals("NETHERITE_AXE") || n.equals("DIAMOND_AXE")) return 20;
-        if (n.endsWith("_AXE")) return n.startsWith("IRON") ? 23 : 25;
-        if (n.equals("TRIDENT")) return 18;
-        if (n.equals("MACE")) return 34;
-        return 5;
+        return Math.max(0, attribute(i, Attribute.ATTACK_DAMAGE, 1, effects));
+    }
+
+    /** The enchantments' extra damage against this kind of target: sharpness, smite, bane of arthropods, impaling. */
+    static double enchantBonus(ItemStack i, EntityType type) {
+        int sharp = level(i, Enchantment.SHARPNESS);
+        double bonus = sharp > 0 ? 0.5 * sharp + 0.5 : 0;
+        if (Tag.ENTITY_TYPES_SENSITIVE_TO_SMITE.isTagged(type)) {
+            bonus += 2.5 * level(i, Enchantment.SMITE);
+        }
+        if (Tag.ENTITY_TYPES_SENSITIVE_TO_BANE_OF_ARTHROPODS.isTagged(type)) {
+            bonus += 2.5 * level(i, Enchantment.BANE_OF_ARTHROPODS);
+        }
+        if (Tag.ENTITY_TYPES_SENSITIVE_TO_IMPALING.isTagged(type)) {
+            bonus += 2.5 * level(i, Enchantment.IMPALING);
+        }
+        return bonus;
+    }
+
+    /** A weapon's full-charge hit on an ordinary target, as a player's (attack damage and sharpness). */
+    static double damage(ItemStack i) {
+        int sharp = level(i, Enchantment.SHARPNESS);
+        return attackDamage(i, null) + (sharp > 0 ? 0.5 * sharp + 0.5 : 0);
+    }
+
+    /** Ticks a player's swing takes to charge with this item: 20 / attack speed (base 4). */
+    private static double attackDelay(ItemStack i) {
+        return 20 / Math.max(0.05, attribute(i, Attribute.ATTACK_SPEED, 4, 0));
+    }
+
+    /** Whole ticks until a full charge (a player's attack counts as full from half a tick before the delay). */
+    static int cooldownTicks(ItemStack i) {
+        return (int) Math.ceil(attackDelay(i) - 0.5);
     }
 
     Component displayName() {

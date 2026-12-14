@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts a real Paper server (flat world) with the freshly built AI.jar and checks it: the factions load, bots
-# spawn, and each faction's bot wins a test fight (/ai spar) against a husk in iron armour.
+# spawn, each faction's bot wins a test fight (/ai spar) against a husk in iron armour, and a skill-1.0 bot beats a
+# skill-0.6 bot with the same gear in most duels (/ai duel).
 set -euo pipefail
 
 MC_VERSION="${MC_VERSION:-26.3}"
@@ -52,11 +53,21 @@ if wait_for 'Done (' 600; then
     cmd "forceload add $((x - 16)) -16 $((x + 16)) 16"
     i=$((i + 1))
   done
+  # skill matters: duels of two LAW bots (the same gear), skill 1.0 (NULL, Soul Keepers, Clown Army) against 0.6
+  # (the Royal Army), side by side a row further
+  DUELS=6
+  for i in $(seq 0 $((DUELS - 1))); do
+    x=$((i * 48))
+    cmd "forceload add $((x - 16)) 80 $((x + 16)) 112"
+  done
   sleep 5
   i=0
   for f in law royal_army null cindercrest clown_army soul_keepers; do
     cmd "ai spar $f $((i * 48)) -60 0"
     i=$((i + 1))
+  done
+  for i in $(seq 0 $((DUELS - 1))); do
+    cmd "ai duel law 1.0 0.6 $((i * 48)) -60 96"
   done
   for f in law royal_army null cindercrest clown_army soul_keepers; do
     if wait_for "Spar $f: " 90; then
@@ -70,6 +81,20 @@ if wait_for 'Done (' 600; then
       fail "no result of the $f test fight"
     fi
   done
+  for _ in $(seq 1 200); do
+    [ "$(grep -c 'Duel law 1.00 vs 0.60: ' "$LOG")" -ge "$DUELS" ] && break
+    sleep 1
+  done
+  grep -o 'Duel law .*' "$LOG" | while read -r line; do echo "::notice::$line"; done || true
+  strong=$(grep -c 'Duel law 1.00 vs 0.60: 1.00 won' "$LOG" || true)
+  weak=$(grep -c 'Duel law 1.00 vs 0.60: 0.60 won' "$LOG" || true)
+  echo "::notice::skill 1.0 won $strong of $DUELS duels, skill 0.6 won $weak"
+  [ "$strong" -ge $((DUELS * 2 / 3)) ] && [ "$strong" -gt "$weak" ] \
+    || fail "skill doesn't matter enough: skill 1.0 won $strong of $DUELS duels against 0.6 (0.6 won $weak)"
+  # every golden apple a bot started eating gave it its effects (the server finishes eating, as a player's)
+  if grep -oE 'apples [0-9]+/[0-9]+( [0-9]+/[0-9]+)?' "$LOG" | grep -oE '[0-9]+/[0-9]+' | awk -F/ '$1 != $2 {bad=1} END {exit !bad}'; then
+    fail "a golden apple was eaten without its effects"
+  fi
   # a bot of each faction, then the list
   for f in law null soul_keepers; do cmd "ai spawn $f 0 -60 0"; done
   sleep 3

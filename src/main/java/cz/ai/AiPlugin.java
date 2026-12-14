@@ -106,6 +106,14 @@ public final class AiPlugin extends JavaPlugin {
                                 .then(Commands.argument("y", DoubleArgumentType.doubleArg())
                                         .then(Commands.argument("z", DoubleArgumentType.doubleArg())
                                                 .executes(ctx -> spar(ctx, at(ctx))))))))
+                .then(Commands.literal("duel").then(Commands.argument("faction", StringArgumentType.word()).suggests(factions)
+                        .then(Commands.argument("skill1", DoubleArgumentType.doubleArg(0, 1))
+                                .then(Commands.argument("skill2", DoubleArgumentType.doubleArg(0, 1))
+                                        .executes(ctx -> duel(ctx, here(ctx)))
+                                        .then(Commands.argument("x", DoubleArgumentType.doubleArg())
+                                                .then(Commands.argument("y", DoubleArgumentType.doubleArg())
+                                                        .then(Commands.argument("z", DoubleArgumentType.doubleArg())
+                                                                .executes(ctx -> duel(ctx, at(ctx))))))))))
                 .then(Commands.literal("rep").then(Commands.argument("player", StringArgumentType.word()).suggests(players)
                         .executes(ctx -> rep(ctx, false))
                         .then(Commands.literal("reset").executes(ctx -> rep(ctx, true)))))
@@ -194,14 +202,57 @@ public final class AiPlugin extends JavaPlugin {
             boolean botDown = !b.alive(), huskDown = !husk.isValid() || husk.isDead();
             if (botDown || huskDown || t[0] >= 1200) {
                 String result = huskDown && !botDown ? "won" : botDown && !huskDown ? "lost" : "no winner";
-                String line = String.format(Locale.ROOT, "Spar %s: %s in %d ticks (hits %d, crits %d, health %.1f, moved %.1f)",
-                        f.id, result, t[0], b.hitsDone, b.critsDone, botDown ? 0 : b.body.getHealth(),
-                        b.body.getLocation().distance(at));
+                String line = String.format(Locale.ROOT, "Spar %s: %s in %d ticks (hits %d, crits %d, missed %d, health %.1f, moved %.1f, apples %d/%d)",
+                        f.id, result, t[0], b.hitsDone, b.critsDone, b.missed, botDown ? 0 : b.body.getHealth(),
+                        b.body.getLocation().distance(at), b.applesEaten, b.applesStarted);
                 getLogger().info(line);
                 say(ctx, line);
                 husk.remove();
                 b.body.remove();
                 bots.forget(b);
+                task[0].cancel();
+            }
+        }, 1L, 1L);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /**
+     * A test of skill: two bots of the same faction (the same gear), one with skill1 and one with skill2, fight each
+     * other; the result is logged.
+     */
+    private int duel(CommandContext<CommandSourceStack> ctx, Location at) {
+        Faction f = faction(ctx);
+        if (f == null) {
+            return 0;
+        }
+        double s1 = DoubleArgumentType.getDouble(ctx, "skill1"), s2 = DoubleArgumentType.getDouble(ctx, "skill2");
+        Bot a = bots.spawn(f, at);
+        Location there = at.clone().add(6, 0, 0);
+        Bot b = bots.spawn(f, there);
+        a.skill = s1;
+        b.skill = s2;
+        a.forced = b.body;
+        b.forced = a.body;
+        String name = String.format(Locale.ROOT, "Duel %s %.2f vs %.2f", f.id, s1, s2);
+        say(ctx, name + ": " + a.name + " against " + b.name + ".");
+        BukkitTask[] task = new BukkitTask[1];
+        int[] t = {0};
+        task[0] = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            t[0]++;
+            boolean aDown = !a.alive(), bDown = !b.alive();
+            if (aDown || bDown || t[0] >= 2400) {
+                String winner = aDown == bDown ? "nobody" : String.format(Locale.ROOT, "%.2f", aDown ? s2 : s1);
+                String line = String.format(Locale.ROOT,
+                        "%s: %s won in %d ticks (hits %d/%d, crits %d/%d, missed %d/%d, health %.1f/%.1f, apples %d/%d %d/%d)",
+                        name, winner, t[0], a.hitsDone, b.hitsDone, a.critsDone, b.critsDone, a.missed, b.missed,
+                        aDown ? 0 : a.body.getHealth(), bDown ? 0 : b.body.getHealth(),
+                        a.applesEaten, a.applesStarted, b.applesEaten, b.applesStarted);
+                getLogger().info(line);
+                say(ctx, line);
+                for (Bot x : List.of(a, b)) {
+                    x.body.remove();
+                    bots.forget(x);
+                }
                 task[0].cancel();
             }
         }, 1L, 1L);

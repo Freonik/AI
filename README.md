@@ -20,7 +20,15 @@ Distances are Realmshift's rings (circles up to 24 500 blocks, squares beyond).
 
 Full-charge hits, jump crits, sprint knockback with w-taps, strafing, a shield raised against charged swings and
 drawn bows, an axe against raised shields, bows and crossbows with lead, golden apples when low, pearls after
-runners. A faction's `skill` (0-1) sets how sharp its bots are.
+runners. Their hits follow a player's rules: the weapon's own attack damage and speed, the attack charge, sharpness /
+smite / bane / impaling, crits only while falling and not sprinting, sprint knockback, the target's invulnerability
+ticks, a crosshair that has to be on the target; an axe disables a shield the vanilla way, and knockback throws the
+bots back like players.
+
+- `skill` (0-1) sets how sharp a faction's bots are: reaction time (2 ticks at 1.0, 5 at 0.6), aim error, how often
+  they go for crits and how well they time them, how often they block. NULL, Soul Keepers and the Clown Army (1.0)
+  are hard; the Royal Army (0.6) is beatable.
+- `reach` is their melee reach in blocks, eyes to hitbox: 2.8 by default, a bit less than a player's 3.0.
 
 ## How they learn
 
@@ -43,6 +51,7 @@ reputations add up to -100 or lower is a criminal: the LAW hunts them too.
 | `/ai list` | the bots, where they are and whom they fight |
 | `/ai spawn <faction> [x y z]` | a bot here |
 | `/ai spar <faction> [x y z]` | a test fight against a husk in iron armour; the result is logged |
+| `/ai duel <faction> <skill1> <skill2> [x y z]` | two of the faction's bots with these skills fight each other; logged |
 | `/ai rep <player> [reset]` | what each faction thinks of them |
 | `/ai profile <player>` | how they fight, as the bots learnt it |
 | `/ai reload`, `/ai clear` | reload the config, remove all bots |

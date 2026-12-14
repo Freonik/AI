@@ -48,6 +48,8 @@ final class Faction {
     final String skin;
     final Style style;
     final double skill;
+    /** melee reach of its bots in blocks, from the eyes to the target's hitbox (a player's is 3.0) */
+    final double reach;
     final boolean alwaysHostile;
     final boolean huntsCriminals;
     final ItemStack helmet, chestplate, leggings, boots, weapon, offhand, axe, ranged;
@@ -80,6 +82,7 @@ final class Faction {
         }
         this.style = s;
         this.skill = Math.max(0, Math.min(1, c.getDouble("skill", 0.7)));
+        this.reach = Math.max(1, Math.min(6, c.getDouble("reach", 2.8)));
         this.alwaysHostile = c.getBoolean("always-hostile", false);
         this.huntsCriminals = c.getBoolean("hunts-criminals", false);
         ConfigurationSection g = c.getConfigurationSection("gear");
