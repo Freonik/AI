@@ -39,8 +39,9 @@ import java.util.concurrent.ThreadLocalRandom;
  * One bot: a mannequin (looks like a player) that the plugin moves and fights with every tick. It leaves players
  * alone unless they are hostile to its faction or attacked it; then it fights like a good PvP player - full-charge
  * hits, crits, sprint knockback and w-taps, strafing, shield blocks, axes against shields, bows, golden apples and
- * pearls - and picks its tactics from what the faction's bots learnt about that player. With its faction's other bots
- * it fights as a team ({@link Squad}): one target, gathering first, flanking, covering, stepping out to eat.
+ * pearls - and picks its tactic ({@link Tactics}) from how the faction's fights with that player went. With its
+ * faction's other bots it fights as a team ({@link Squad}): one target, gathering first, flanking, covering, stepping
+ * out to eat.
  * <p>
  * Its hits follow a player's rules (vanilla 26.x): the weapon's own attack damage and speed attributes, the attack
  * charge, sharpness / smite / bane / impaling, crits only while falling and not sprinting, sprint knockback on top of
@@ -103,6 +104,8 @@ final class Bot {
     private double lastTargetDistance = -1;
     private int retreatWatch;
     private ItemStack held;          // what is in the main hand (weapon, axe, bow...)
+    /** the tactic it fights a player with, learnt per engagement window from how the fights went */
+    private final Tactics.Plan plan;
 
     /** What it saw of its target in one tick; it acts on what it saw {@link #reaction()} ticks ago. */
     private record Glimpse(Vector at, boolean blocking, boolean drawing, boolean charged) {}
@@ -128,6 +131,14 @@ final class Bot {
         this.lastPos = home.clone();
         this.nav = new Navigator(body);
         this.human = new Humanizer(bots, this);
+        this.plan = bots.profiles.tactics.plan(faction.id, Tactics.usable(faction.ranged != null,
+                faction.offhand != null && faction.offhand.getData(DataComponentTypes.BLOCKS_ATTACKS) != null,
+                faction.axe != null, faction.pearls > 0));
+    }
+
+    /** The fight with its target is over, or the bot is gone: the tactic's window is scored. */
+    void endFight() {
+        plan.close(target != null && target.isDead(), !alive());
     }
 
     boolean alive() {
@@ -199,6 +210,7 @@ final class Bot {
             if (t != null) {
                 human.fightStarts();
             }
+            endFight();
             target = t;
             lastTargetDistance = -1;
             critPlanned = false;
@@ -352,6 +364,8 @@ final class Bot {
         Profiles.Profile p = t instanceof Player pl ? bots.profiles.of(pl.getUniqueId()) : null;
         double conf = p == null ? 0 : p.confidence();
         ThreadLocalRandom r = ThreadLocalRandom.current();
+        Tactics.Tactic tac = plan.tick(p == null ? null : t.getUniqueId(), body.getHealth() + body.getAbsorptionAmount(),
+                t.getHealth() + t.getAbsorptionAmount(), r);
         Location me = body.getLocation();
         double d = horizontal(t.getLocation());
         Vector toTarget = t.getLocation().toVector().subtract(me.toVector()).setY(0);
@@ -378,9 +392,8 @@ final class Bot {
             hold(post, t);
             return;
         }
-        // a pearl after a target that runs off (sooner against a player known to run)
-        double pearlAt = 18 - 8 * (p == null ? 0 : p.retreatRate() * conf);
-        if (pearls > 0 && pearlCooldown == 0 && d > pearlAt && d < 45 && body.hasLineOfSight(t)) {
+        // a pearl after a target that runs off (sooner when chasing them with pearls works)
+        if (pearls > 0 && pearlCooldown == 0 && d > tac.pearlAt && d < 45 && body.hasLineOfSight(t)) {
             throwPearl(t);
         }
         // TNT for the chaotic ones
@@ -396,7 +409,7 @@ final class Bot {
         // ranged: archers at a distance, others now and then against someone out of reach
         boolean useRanged = faction.ranged != null && rangedCooldown == 0 && (
                 (archer() && d > 7)
-                        || (d > 10 && r.nextDouble() < 0.02 && body.hasLineOfSight(t))
+                        || (d > tac.bowFrom && r.nextDouble() < tac.bowChance && body.hasLineOfSight(t))
                         || (cantReach() && d < 30)
                         || drawTicks > 0);
         if (useRanged) {
@@ -405,11 +418,11 @@ final class Bot {
         }
         drawTicks = 0;
 
-        // melee: an axe against a raised shield (and as the main weapon against a shield user)
-        boolean axe = faction.axe != null && (late.blocking() || (p != null && p.shieldRate() * conf > 0.45));
+        // melee: an axe against a raised shield (and as the main weapon when pressing with the axe works)
+        boolean axe = faction.axe != null && (late.blocking() || tac.axe);
         setHeld(axe ? faction.axe : faction.weapon);
         face(aimPoint(t), 25 + 45 * skill);
-        shield(d, late, p, r);
+        shield(d, late, p, r, tac.block);
 
         // where to go: in, around (strafing), and a step back after a sprint hit
         if (--strafeTimer <= 0) {
@@ -477,8 +490,11 @@ final class Bot {
         }
     }
 
-    /** The shield: up while the target's swing is charged or it draws a bow, down just before its own hit. */
-    private void shield(double d, Glimpse late, Profiles.Profile p, ThreadLocalRandom r) {
+    /**
+     * The shield: up while the target's swing is charged or it draws a bow, down just before its own hit; {@code more}
+     * times as often as usual (the tactic).
+     */
+    private void shield(double d, Glimpse late, Profiles.Profile p, ThreadLocalRandom r, double more) {
         if (faction.offhand == null || faction.offhand.getData(DataComponentTypes.BLOCKS_ATTACKS) == null) {
             return;
         }
@@ -494,7 +510,7 @@ final class Bot {
             if (shieldTicks == 0 || ticksToCharge() <= 2 || !threat) {
                 lowerShield();
             }
-        } else if (threat && ticksToCharge() > 4 && r.nextDouble() < blockSkill * 0.25) {
+        } else if (threat && ticksToCharge() > 4 && r.nextDouble() < blockSkill * 0.25 * more) {
             body.startUsingItem(EquipmentSlot.OFF_HAND);
             shieldTicks = 8 + r.nextInt(10);
         }

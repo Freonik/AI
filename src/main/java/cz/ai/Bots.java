@@ -150,6 +150,7 @@ final class Bots {
     }
 
     void forget(Bot b) {
+        b.endFight();
         byEntity.remove(b.body.getUniqueId());
         lonely.remove(b);
     }

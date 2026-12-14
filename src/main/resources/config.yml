@@ -42,6 +42,16 @@ despawn-distance: 128
 respawn-seconds: 60
 # bots drop nothing when they die
 drops: false
+# learning
+learning:
+  # what the bots counted about how a player fights (/ai profile) halves after this many days (0: never fades)
+  profile-half-life-days: 14
+  # a fight is cut into windows of this many seconds; for each the bot picks a tactic (aggressive melee, bow kiting,
+  # shield-heavy, axe pressure, pearl chase or balanced) and scores it by the damage dealt and taken, a kill or a death
+  tactic-window-seconds: 10
+  # how much each older window still counts next to a newer one (0-1): lower re-adapts faster to a player who
+  # changed how they fight, but keeps trying the worse tactics more often
+  tactic-memory: 0.95
 # words that count as insults in chat (when a bot is near or the faction is named)
 insults: [noob, trash, idiot, stupid, loser, garbage, kys, bozo, retard, debil, kokot, píča, pica, zmrd, hovado,
           blbec, šmejd, smejd, kretén, kreten, mrdka, sračka, sracka, noobe, dement, buzna, curak, čurák, ez noob]

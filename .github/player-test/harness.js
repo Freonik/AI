@@ -318,14 +318,17 @@ async function cheese () {
   }
 }
 
-/** (e) After the fights the bots have learnt how the player fights. */
+/** (e) After the fights the bots have learnt how the player fights, and which tactics worked against them. */
 async function profile () {
   const text = await query(`ai profile ${NAME}`, new RegExp(`How ${NAME} fights|No fights with ${NAME}`))
   const m = text.match(/\((\d+)% sure, (\d+) fights, (\d+) won, (\d+) lost\):\s*\n?.*crits (\d+)%, shield (\d+)%, axe (\d+)%, spam-clicking (\d+)%/)
+  // the duel's windows were scored: the law has a tactic for the player, with its expected score
+  const t = text.match(/tactics of The LAW: (.*?best ([a-z -]+?) - .*\d+%.*)/)
   const metrics = m
-    ? { sure: +m[1], fights: +m[2], won: +m[3], lost: +m[4], crits: +m[5], shield: +m[6], axe: +m[7], spam: +m[8] }
+    ? { sure: +m[1], fights: +m[2], won: +m[3], lost: +m[4], crits: +m[5], shield: +m[6], axe: +m[7], spam: +m[8],
+        lawTactics: t ? t[1] : null }
     : { raw: text.slice(0, 400) }
-  return { metrics, ok: !!m && metrics.fights >= 1 && metrics.sure > 0 }
+  return { metrics, ok: !!m && metrics.fights >= 1 && metrics.sure > 0 && !!t }
 }
 
 /** (f) Soul Keepers attack on sight, whatever the reputation. */

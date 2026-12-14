@@ -18,9 +18,10 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Logger;
 
 /**
- * One of the plugin's YAML data files (reputation.yml, profiles.yml), read and written so that nothing gets lost: a
- * file that can't be read is kept aside instead of being overwritten with nothing at the next save, and a save goes
- * to a temporary file first and then replaces the old one in one step, so a crash halfway leaves the old file whole.
+ * One of the plugin's YAML data files (reputation.yml, profiles.yml, tactics.yml), read and written so that nothing
+ * gets lost: a file that can't be read is kept aside instead of being overwritten with nothing at the next save, and a
+ * save goes to a temporary file first and then replaces the old one in one step, so a crash halfway leaves the old file
+ * whole.
  * Saves can run in the background; a slower older save never overwrites a newer one.
  */
 final class DataFile {
