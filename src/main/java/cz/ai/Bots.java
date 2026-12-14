@@ -50,6 +50,13 @@ final class Bots {
     private final Map<Bot, Integer> lonely = new HashMap<>();
     private int ticks;
 
+    /** config: bots look like ordinary players (gamer tags, white names, default skins), act like them at peace */
+    boolean lookLikePlayers = true, actLikePlayers = true;
+    /** config: the chance of a short line in chat after a fight */
+    double chatChance = 0.2;
+    /** no bot chats again before this (ms), so they don't all say "gg" at once */
+    long quietUntil;
+
     Bots(JavaPlugin plugin, Reputation reputation, Profiles profiles) {
         this.plugin = plugin;
         this.reputation = reputation;
@@ -310,19 +317,29 @@ final class Bots {
         return true;
     }
 
+    /**
+     * A new bot. Looking like a player, it has a made-up gamer tag in white, no faction line under it and one of the
+     * default skins (a random profile id picks it; a faction's {@code skin} still wins) - only its gear and trims (and
+     * /ai list) tell its faction. Otherwise it has one of the faction's names in its colour with the faction below.
+     */
     Bot spawn(Faction f, Location at) {
-        String name = f.names.get(ThreadLocalRandom.current().nextInt(f.names.size()));
+        boolean player = lookLikePlayers;
+        String name = player ? GamerTags.next(this::nameTaken) : f.names.get(ThreadLocalRandom.current().nextInt(f.names.size()));
         Mannequin body = at.getWorld().spawn(at, Mannequin.class, m -> {
             m.setPersistent(false);
             m.getPersistentDataContainer().set(botKey, PersistentDataType.STRING, f.id);
-            m.customName(Component.text(name, f.color));
+            m.customName(player ? Component.text(name) : Component.text(name, f.color));
             m.setCustomNameVisible(true);
-            m.setDescription(Component.text(f.name, f.color));
+            m.setDescription(player ? null : Component.text(f.name, f.color));  // null hides the line
             m.setImmovable(false);
             m.setInvulnerable(false);
             m.setRemoveWhenFarAway(false);
             if (f.skin != null && !f.skin.isBlank()) {
                 m.setProfile(ResolvableProfile.resolvableProfile().name(f.skin).build());
+            } else if (player) {
+                // id and name without textures: a static profile (nothing to look up), drawn with the default skin
+                // that the id picks; an id alone would be a dynamic profile that clients look up at Mojang
+                m.setProfile(ResolvableProfile.resolvableProfile().uuid(UUID.randomUUID()).name(name).build());
             }
             EntityEquipment eq = m.getEquipment();
             eq.setHelmet(Faction.copy(f.helmet));
@@ -347,6 +364,16 @@ final class Bots {
         Bot bot = new Bot(this, f, body, name);
         byEntity.put(body.getUniqueId(), bot);
         return bot;
+    }
+
+    /** Is the name in use: by a bot, an online player, or a player who has been on this server? */
+    private boolean nameTaken(String name) {
+        for (Bot b : byEntity.values()) {
+            if (b.name.equalsIgnoreCase(name)) {
+                return true;
+            }
+        }
+        return Bukkit.getPlayerExact(name) != null || Bukkit.getOfflinePlayerIfCached(name) != null;
     }
 
     void clear() {

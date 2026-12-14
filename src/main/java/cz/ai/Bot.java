@@ -45,6 +45,8 @@ final class Bot {
     private final Bots bots;
     private final Location home;
     private final Navigator nav;
+    /** how it passes for a player when at peace */
+    final Humanizer human;
 
     /** whom it fights right now */
     LivingEntity target;
@@ -87,6 +89,7 @@ final class Bot {
         this.held = Faction.copy(faction.weapon);
         this.lastPos = home.clone();
         this.nav = new Navigator(body);
+        this.human = new Humanizer(bots, this);
     }
 
     boolean alive() {
@@ -126,6 +129,9 @@ final class Bot {
             if (t instanceof Player p) {
                 bots.profiles.of(p.getUniqueId()).fights++;
             }
+            if (t != null) {
+                human.fightStarts();
+            }
             target = t;
             lastTargetDistance = -1;
             critPlanned = false;
@@ -155,6 +161,27 @@ final class Bot {
     // ------------------------------------------------------------------ peace
 
     private void idle() {
+        if (bots.actLikePlayers) {
+            Humanizer.Step s = human.idle();
+            setHeld(s.item());
+            double speed = switch (s.gait()) {
+                case STAND -> 0;
+                case SNEAK -> WALK * 0.3;
+                case WALK -> WALK;
+                case SPRINT -> SPRINT;
+            };
+            Vector wp = speed > 0 && human.goal() != null ? nav.waypoint(human.goal()) : null;
+            if (wp != null) {  // the way around what is in the way (no sway then)
+                nav.steer(wp, speed);
+            } else {
+                move(s.direction(), speed, true);
+            }
+            Vector v = body.getVelocity();
+            if (s.jump() && body.isOnGround() && v.getX() * v.getX() + v.getZ() * v.getZ() > 0.01) {
+                body.setVelocity(v.setY(0.42));  // sprint-jumping, as players travel
+            }
+            return;
+        }
         setHeld(faction.weapon);
         Player near = bots.nearestPlayer(body.getLocation(), 6);
         if (near != null && age % 40 < 25) {
