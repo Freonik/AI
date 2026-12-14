@@ -2,9 +2,9 @@ package cz.ai;
 
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.plugin.Plugin;
 
 import java.io.File;
-import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -54,13 +54,11 @@ final class Profiles {
         }
     }
 
-    private final File file;
-    private final Logger log;
+    private final DataFile file;
     private final Map<UUID, Profile> profiles = new HashMap<>();
 
     Profiles(File file, Logger log) {
-        this.file = file;
-        this.log = log;
+        this.file = new DataFile(file, log);
         load();
     }
 
@@ -81,10 +79,7 @@ final class Profiles {
             "fights", "won", "lost"};
 
     private void load() {
-        if (!file.exists()) {
-            return;
-        }
-        YamlConfiguration y = YamlConfiguration.loadConfiguration(file);
+        YamlConfiguration y = file.load();
         for (String id : y.getKeys(false)) {
             ConfigurationSection s = y.getConfigurationSection(id);
             if (s == null) {
@@ -102,18 +97,15 @@ final class Profiles {
         }
     }
 
-    void save() {
+    /** Saves the profiles: the snapshot is taken now, the writing can happen in the background. */
+    void save(Plugin plugin, boolean background) {
         YamlConfiguration y = new YamlConfiguration();
         profiles.forEach((id, p) -> {
             for (String f : FIELDS) {
                 y.set(id + "." + f, Math.round(get(p, f) * 100) / 100.0);
             }
         });
-        try {
-            y.save(file);
-        } catch (IOException e) {
-            log.warning("Couldn't save the player profiles: " + e.getMessage());
-        }
+        file.save(y, plugin, background);
     }
 
     private static double get(Profile p, String f) {
