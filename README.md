@@ -26,7 +26,7 @@ ticks, a crosshair that has to be on the target; an axe disables a shield the va
 bots back like players.
 
 - `skill` (0-1) sets how sharp a faction's bots are: reaction time (2 ticks at 1.0, 5 at 0.6), aim error, how often
-  they go for crits and how well they time them, how often they block. NULL, Soul Keepers and the Clown Army (1.0)
+  they go for crits and how well they time them, how late they click after a full charge, how often they block. NULL, Soul Keepers and the Clown Army (1.0)
   are hard; the Royal Army (0.6) is beatable.
 - `reach` is their melee reach in blocks, eyes to hitbox: 2.8 by default, a bit less than a player's 3.0.
 

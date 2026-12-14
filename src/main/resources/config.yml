@@ -10,7 +10,7 @@
 #
 # Items: "<material> [enchantment=level ...] [trim=<material>:<pattern>] [count=<n>]".
 # skill: 0-1, how sharp a fighter a bot is: reaction time (2 ticks at 1.0, 5 at 0.6, 10 at 0), aim error, how often it
-#   goes for crits and how well it times them, how often it blocks, w-tap timing.
+#   goes for crits and how well it times them, how late it clicks after a full charge, how often it blocks, w-taps.
 # reach: the bots' melee reach in blocks, from the eyes to the target's hitbox (a player's is 3.0; default 2.8).
 # names: the bots' names when they don't look like players (look-like-players: false).
 # skin: a Minecraft player name whose skin the faction's bots wear (empty: the default skins, a random one each).

@@ -90,6 +90,7 @@ final class Bot {
     private boolean critPlanned;
     private boolean wantCrit = true; // rolled after each swing: go for a crit with the next one
     private int critLead = JUMP_TO_FALL;
+    private int hesitate;            // ticks it clicks late after the next full charge (none at skill 1)
     private double aimYaw, aimPitch; // its aim error right now (degrees)
     private int gapples, pearls, tnt;
     private Location lastPos;
@@ -448,7 +449,8 @@ final class Bot {
             return;
         }
         // the hit: full charge, the target past its invulnerability; for a planned crit, only once falling
-        if (ready == 0 && t.getNoDamageTicks() <= t.getMaximumNoDamageTicks() / 2) {
+        if (ready == 0 && attackTicker - cooldownTicks(held) >= hesitate
+                && t.getNoDamageTicks() <= t.getMaximumNoDamageTicks() / 2) {
             if (critPlanned && !body.isOnGround() && body.getFallDistance() <= 0) {
                 return;  // still going up
             }
@@ -506,6 +508,7 @@ final class Bot {
         ThreadLocalRandom r = ThreadLocalRandom.current();
         wantCrit = r.nextDouble() < 0.15 + 0.8 * skill;
         critLead = JUMP_TO_FALL + (int) Math.round(r.nextGaussian() * 3 * (1 - skill));
+        hesitate = (int) Math.round(Math.abs(r.nextGaussian()) * 12 * (1 - skill));  // about 2.4 ticks at 0.75
         if (!onTarget(t)) {
             missed++;
             return;
