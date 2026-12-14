@@ -292,6 +292,7 @@ final class Rules implements Listener {
                 bots.reputation.add(id, b.faction.id, rep("repeated-kill", -25), "repeated kill");
             }
             bots.profiles.of(id).won++;
+            b.human.died();
         }
         bots.died(b);
     }
@@ -301,6 +302,7 @@ final class Rules implements Listener {
         Bot b = bots.of(e.getDamageSource().getCausingEntity());
         if (b != null) {
             bots.profiles.of(e.getPlayer().getUniqueId()).lost++;
+            b.human.killed(e.getPlayer());
         }
     }
 

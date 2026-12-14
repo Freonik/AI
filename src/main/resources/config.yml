@@ -12,7 +12,8 @@
 # skill: 0-1, how sharp a fighter a bot is: reaction time (2 ticks at 1.0, 5 at 0.6, 10 at 0), aim error, how often it
 #   goes for crits and how well it times them, how often it blocks, w-tap timing.
 # reach: the bots' melee reach in blocks, from the eyes to the target's hitbox (a player's is 3.0; default 2.8).
-# skin: a Minecraft player name whose skin the faction's bots wear (empty: the default skins).
+# names: the bots' names when they don't look like players (look-like-players: false).
+# skin: a Minecraft player name whose skin the faction's bots wear (empty: the default skins, a random one each).
 
 # how far down a player's reputation must drop for a faction to attack them
 hostile-below: -30
@@ -26,6 +27,15 @@ reputation:
   kill: -15
   repeated-kill: -25
   insult: -20
+# bots look like ordinary players: made-up gamer tags in white, no faction line under the name, random default skins
+# (a faction's skin still wins) - their faction shows only in their gear and trims, and in /ai list.
+# false: the faction's names in its colour, with the faction's name below
+look-like-players: true
+# at peace bots act like players: they wander and pause, sprint-jump on longer ways, look around and at players,
+# sneak now and then, switch items and eat; after a kill they sometimes crouch-spam. false: the plain old wandering
+act-like-players: true
+# the chance (0-1) that a bot says something short and friendly in chat after a fight ("gg", "nice try"); 0: never
+chat-after-fights: 0.2
 # a bot leaves when no player has been within this many blocks for a minute
 despawn-distance: 128
 # how long a faction waits before replacing a bot that died (seconds)

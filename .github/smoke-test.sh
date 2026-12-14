@@ -8,6 +8,7 @@ set -euo pipefail
 MC_VERSION="${MC_VERSION:-26.3}"
 JAR="$PWD/target/AI.jar"
 ROOT="$PWD/target/smoke"
+SRC="$PWD"
 rm -rf "$ROOT"
 mkdir -p "$ROOT/plugins"
 cp "$JAR" "$ROOT/plugins/"
@@ -121,6 +122,31 @@ if wait_for 'Done (' 600; then
   # an unknown player: an answer, no lookup at Mojang, no error
   cmd "ai rep NobodyHere"
   wait_for 'No player called NobodyHere has played here' 20 || fail "/ai rep of an unknown player didn't answer"
+  # bots look like players: gamer tags (never a well-known player's name), no faction line under the name, the
+  # faction only in /ai list; then 20 s of peace (wandering, looking around, switching items) without an error
+  for _ in $(seq 1 12); do cmd "ai spawn law 8 -60 8"; done
+  sleep 20
+  cmd "ai list"
+  sleep 3
+  line=$(grep -oE 'Bots: [0-9]+, [0-9]+ with a faction line' "$LOG" | tail -1 || true)
+  echo "::notice::$line"
+  [ "$(echo "$line" | grep -oE '[0-9]+ with' | grep -oE '[0-9]+')" = 0 ] || fail "a bot shows its faction under its name: $line"
+  grep -q '\[The LAW\]' "$LOG" || fail "/ai list doesn't show the bots' faction"
+  names=$(grep -oE 'Spawned [^ ]+ \(' "$LOG" | sed -E 's/^Spawned (.+) \($/\1/' | sort -u || true)
+  echo "::notice::bot names: $(echo $names)"
+  [ "$(echo "$names" | wc -w)" -ge 10 ] || fail "too few bot names to check: $names"
+  core() { local s="${1,,}"; [[ ${#s} -gt 4 && $s == xx*xx ]] && s="${s:2:${#s}-4}"; echo "${s//[0-9_]/}"; }
+  for n in $names; do
+    [[ $n =~ ^[A-Za-z0-9_]{3,16}$ ]] || fail "$n isn't a player-like name"
+    nc=$(core "$n")
+    while read -r b; do
+      [[ -z $b || $b == \#* ]] && continue
+      bc=$(core "$b")
+      if [[ ${n,,} == "${b,,}" || $nc == "$bc" || ( ${#bc} -ge 5 && $nc == *"$bc"* ) ]]; then
+        fail "$n is (like) the name of a real player: $b"
+      fi
+    done < "$SRC/src/main/resources/blocked-names.txt"
+  done
 else
   fail "the server didn't start"
 fi

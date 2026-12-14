@@ -78,6 +78,9 @@ public final class AiPlugin extends JavaPlugin {
         reputation.recovery = getConfig().getDouble("recovery-per-minute", 1);
         bots.factions = List.copyOf(Faction.load(getConfig().getConfigurationSection("factions"), getLogger()));
         rules.read(getConfig());
+        bots.lookLikePlayers = getConfig().getBoolean("look-like-players", true);
+        bots.actLikePlayers = getConfig().getBoolean("act-like-players", true);
+        bots.chatChance = getConfig().getDouble("chat-after-fights", 0.2);
     }
 
     /** Why config.yml can't be read, or null if it can (a broken file would otherwise load as no factions at all). */
@@ -173,18 +176,20 @@ public final class AiPlugin extends JavaPlugin {
         return f;
     }
 
+    /** Every bot with its faction - the one place that still names it when the bots look like players. */
     private int list(CommandContext<CommandSourceStack> ctx) {
         List<Bot> all = bots.all();
         CommandSender s = ctx.getSource().getSender();
         s.sendMessage(Component.text(all.size() + " bots:", NamedTextColor.GRAY));
         for (Bot b : all) {
             Location l = b.body.getLocation();
-            s.sendMessage(b.displayName().append(Component.text(String.format(Locale.ROOT,
-                    " (%s) %s %.0f %.0f %.0f, health %.1f, %s", b.faction.id, l.getWorld().getName(), l.getX(), l.getY(),
-                    l.getZ(), b.body.getHealth(), b.target == null ? "at peace" : "fighting " + b.target.getName()),
-                    NamedTextColor.GRAY)));
+            s.sendMessage(b.displayName().append(Component.text(" [" + b.faction.name + "]", b.faction.color))
+                    .append(Component.text(String.format(Locale.ROOT, " (%s) %s %.0f %.0f %.0f, health %.1f, %s",
+                            b.faction.id, l.getWorld().getName(), l.getX(), l.getY(), l.getZ(), b.body.getHealth(),
+                            b.target == null ? "at peace" : "fighting " + b.target.getName()), NamedTextColor.GRAY)));
         }
-        getLogger().info("Bots: " + all.size());
+        long described = all.stream().filter(b -> b.body.getDescription() != null).count();
+        getLogger().info("Bots: " + all.size() + ", " + described + " with a faction line under the name");
         return Command.SINGLE_SUCCESS;
     }
 
