@@ -223,18 +223,22 @@ async function firstHitAndDuel () {
     if (targetDead || !bot.entities[target.id]) { d.outcome = 'bot died'; break }
     const dist = bot.entity.position.distanceTo(target.position)
     await bot.lookAt(target.position.offset(0, 1.5, 0), true)
-    bot.setControlState('forward', dist > 2.2)
-    bot.setControlState('sprint', dist > 2.2)
+    if (!jumped) {
+      bot.setControlState('forward', dist > 2.2)
+      bot.setControlState('sprint', dist > 2.2)
+    }
     const charged = Date.now() - last >= 650
     if (charged && dist < 3.2) {
       const falling = !bot.entity.onGround && bot.entity.velocity.y < -0.05
       if (!jumped && bot.entity.onGround) {
+        bot.setControlState('sprint', false) // a sprinting hit is never a crit
+        bot.setControlState('forward', false)
         bot.setControlState('jump', true)
         jumped = true
       } else if (falling || Date.now() - last > 1300) {
         bot.setControlState('jump', false)
         d.swings++
-        if (falling) d.crits++
+        if (falling && !bot.getControlState('sprint')) d.crits++
         if (await hitOnce(target)) d.hits++
         last = Date.now()
         jumped = false
@@ -287,9 +291,10 @@ async function pillar (n) {
  * stands below them (cheese, -10). Knockback is off for the player so the bot's hits don't throw them off the pillar.
  */
 async function cheese () {
-  await reset(120, 0, ['diamond_sword', 'cobblestone 16'])
+  await reset(120, 0, [...KIT, 'cobblestone 16'])
   cmd(`attribute ${NAME} minecraft:knockback_resistance base set 1`)
   const climbed = await pillar(3)
+  const height = Math.round((bot.entity.position.y - Y) * 10) / 10
   const sword = bot.inventory.items().find(i => i.name.endsWith('_sword'))
   await bot.equip(sword, 'hand')
   const target = await spawnBot('law', 122, 0)
@@ -307,7 +312,7 @@ async function cheese () {
     after = await rep('The LAW')
   }
   return {
-    metrics: { climbed, height: Math.round((bot.entity.position.y - Y) * 10) / 10, firstHitLanded: first,
+    metrics: { climbed, height, firstHitLanded: first,
       repAfterFirstHit: afterFirst, repAfterCheese: after, cheeseDelta: after - afterFirst, cheeseHits: tries },
     ok: climbed >= 3 && afterFirst !== null && after !== null && after - afterFirst <= -5 && after - afterFirst >= -15
   }
