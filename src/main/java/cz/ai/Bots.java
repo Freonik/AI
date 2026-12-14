@@ -3,9 +3,11 @@ package cz.ai;
 import io.papermc.paper.datacomponent.item.ResolvableProfile;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
 import org.bukkit.GameMode;
 import org.bukkit.HeightMap;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
@@ -22,9 +24,12 @@ import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -35,7 +40,8 @@ final class Bots {
     final Reputation reputation;
     final Profiles profiles;
     final NamespacedKey botKey, tntKey;
-    List<Faction> factions = List.of();
+    /** replaced as a whole on /ai reload; volatile because the chat thread reads it too */
+    volatile List<Faction> factions = List.of();
     private final Map<UUID, Bot> byEntity = new HashMap<>();
     private final Map<UUID, Bot> pearls = new HashMap<>();
     /** faction -> when (ms) it may spawn its next bot */
@@ -118,11 +124,18 @@ final class Bots {
             populate();
         }
         if (ticks % 1200 == 0) {
-            reputation.recover(id -> all().stream().anyMatch(b -> b.target != null && b.target.getUniqueId().equals(id)));
+            Set<UUID> fighting = new HashSet<>();
+            for (Bot b : byEntity.values()) {
+                if (b.target != null) {
+                    fighting.add(b.target.getUniqueId());
+                }
+            }
+            reputation.recover(fighting);
+            pearls.keySet().removeIf(id -> Bukkit.getEntity(id) == null);  // pearls that never landed
         }
         if (ticks % 6000 == 0) {
-            reputation.save();
-            profiles.save();
+            reputation.save(plugin, true);
+            profiles.save(plugin, true);
         }
     }
 
@@ -199,7 +212,8 @@ final class Bots {
                     on.add(p);
                 }
             }
-            long have = byEntity.values().stream().filter(b -> b.faction == f && b.forced == null).count();
+            // by id: after /ai reload the bots still hold the faction objects they were spawned with
+            long have = byEntity.values().stream().filter(b -> b.faction.id.equals(f.id) && b.forced == null).count();
             if (on.isEmpty() || have >= f.members || now < nextSpawn.getOrDefault(f.id, 0L)) {
                 continue;
             }
@@ -217,49 +231,83 @@ final class Bots {
         nextSpawn.put(b.faction.id, System.currentTimeMillis() + plugin.getConfig().getInt("respawn-seconds", 60) * 1000L);
     }
 
-    /** A place to stand 24-40 blocks from the player, on the faction's land, in a loaded chunk. */
+    /**
+     * A place to stand 24-40 blocks from the player, on the faction's land, in a chunk where entities move (a bot in
+     * a chunk that is only loaded would stand frozen), not in the spawn protection, on a safe floor with room above.
+     */
     private Location spotNear(Faction f, Location around) {
         World w = around.getWorld();
         ThreadLocalRandom r = ThreadLocalRandom.current();
         for (int attempt = 0; attempt < 12; attempt++) {
             double a = r.nextDouble(Math.PI * 2), dist = r.nextDouble(24, 40);
             int x = (int) Math.floor(around.getX() + Math.cos(a) * dist), z = (int) Math.floor(around.getZ() + Math.sin(a) * dist);
-            if (!w.isChunkLoaded(x >> 4, z >> 4)) {
+            if (!w.isChunkLoaded(x >> 4, z >> 4)
+                    || w.getChunkAt(x >> 4, z >> 4).getLoadLevel() != Chunk.LoadLevel.ENTITY_TICKING
+                    || spawnProtected(w, x, z)) {
                 continue;
             }
             Location spot;
             if (f.realm == Faction.Realm.OVERWORLD) {
                 Block top = w.getHighestBlockAt(x, z, HeightMap.MOTION_BLOCKING_NO_LEAVES);
-                if (!top.isSolid() || top.isLiquid()) {
-                    continue;
-                }
-                spot = top.getLocation().add(0.5, 1, 0.5);
+                spot = standable(top) ? top.getLocation().add(0.5, 1, 0.5) : null;
             } else {
                 spot = floorNear(w, x, (int) around.getY(), z);
-                if (spot == null) {
-                    continue;
-                }
             }
-            if (f.owns(spot)) {
+            if (spot != null && f.owns(spot)) {
                 return spot;
             }
         }
         return null;
     }
 
-    /** In the nether (and below it): a solid floor with two blocks of air above, near that height. */
+    /** Within the server's spawn protection (server.properties), around the main world's spawn? */
+    private static boolean spawnProtected(World w, int x, int z) {
+        int radius = Bukkit.getSpawnRadius();
+        if (radius <= 0 || w != Bukkit.getWorlds().getFirst()) {
+            return false;
+        }
+        Location spawn = w.getSpawnLocation();
+        return Math.max(Math.abs(x - spawn.getBlockX()), Math.abs(z - spawn.getBlockZ())) <= radius;
+    }
+
+    /**
+     * In the nether (and below it): a safe floor near that height, below the roof (the bedrock top of the nether is
+     * no place for a bot).
+     */
     private static Location floorNear(World w, int x, int y, int z) {
+        int roof = w.getMinHeight() + w.getLogicalHeight();
         for (int dy = 0; dy <= 12; dy++) {
             for (int s : new int[]{-1, 1}) {
                 int fy = y + s * dy;
+                if (fy + 1 >= roof) {
+                    continue;
+                }
                 Block floor = w.getBlockAt(x, fy, z);
-                if (floor.isSolid() && floor.getRelative(0, 1, 0).isPassable() && floor.getRelative(0, 2, 0).isPassable()
-                        && !floor.getRelative(0, 1, 0).isLiquid()) {
+                if (standable(floor)) {
                     return floor.getLocation().add(0.5, 1, 0.5);
                 }
             }
         }
         return null;
+    }
+
+    /** Blocks that hurt or hold whoever stands on or in them: no bot should start out in one. */
+    private static final Set<Material> HARMFUL = EnumSet.of(Material.MAGMA_BLOCK, Material.CAMPFIRE,
+            Material.SOUL_CAMPFIRE, Material.CACTUS, Material.FIRE, Material.SOUL_FIRE, Material.SWEET_BERRY_BUSH,
+            Material.WITHER_ROSE, Material.POWDER_SNOW, Material.COBWEB, Material.POINTED_DRIPSTONE);
+
+    /** Can a bot stand on this block: solid, harmless, with two free (not solid, not liquid, harmless) blocks above? */
+    private static boolean standable(Block floor) {
+        if (!floor.isSolid() || HARMFUL.contains(floor.getType())) {
+            return false;
+        }
+        for (int dy = 1; dy <= 2; dy++) {
+            Block b = floor.getRelative(0, dy, 0);
+            if (!b.isPassable() || b.isLiquid() || HARMFUL.contains(b.getType())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     Bot spawn(Faction f, Location at) {

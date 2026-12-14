@@ -2,11 +2,12 @@ package cz.ai;
 
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.plugin.Plugin;
 
 import java.io.File;
-import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Logger;
 
@@ -16,7 +17,7 @@ import java.util.logging.Logger;
  */
 final class Reputation {
 
-    private final File file;
+    private final DataFile file;
     private final Logger log;
     /** player -> faction -> score */
     private final Map<UUID, Map<String, Double>> scores = new HashMap<>();
@@ -27,7 +28,7 @@ final class Reputation {
     double hostileBelow = -30, criminalBelow = -100, recovery = 1;
 
     Reputation(File file, Logger log) {
-        this.file = file;
+        this.file = new DataFile(file, log);
         this.log = log;
         load();
     }
@@ -68,14 +69,22 @@ final class Reputation {
         return before == null || now - before > 10_000L;
     }
 
-    /** A minute passed: every score moves towards 0, except for players in a fight right now. */
-    void recover(java.util.function.Predicate<UUID> fighting) {
-        for (Map.Entry<UUID, Map<String, Double>> e : scores.entrySet()) {
-            if (fighting.test(e.getKey())) {
-                continue;
+    /**
+     * A minute passed: every score moves towards 0, except for players in a fight right now. Scores back at 0 and
+     * kills and cheese too old to matter are forgotten, so the maps don't grow with every player ever seen.
+     */
+    void recover(Set<UUID> fighting) {
+        scores.entrySet().removeIf(e -> {
+            if (!fighting.contains(e.getKey())) {
+                e.getValue().replaceAll((f, v) -> v < 0 ? Math.min(0, v + recovery) : Math.max(0, v - recovery));
+                e.getValue().values().removeIf(v -> v == 0);
             }
-            e.getValue().replaceAll((f, v) -> v < 0 ? Math.min(0, v + recovery) : Math.max(0, v - recovery));
-        }
+            return e.getValue().isEmpty();
+        });
+        long now = System.currentTimeMillis();
+        lastKill.values().forEach(m -> m.values().removeIf(t -> now - t >= 10 * 60_000L));
+        lastKill.values().removeIf(Map::isEmpty);
+        lastCheese.values().removeIf(t -> now - t > 10_000L);
     }
 
     Map<String, Double> of(UUID player) {
@@ -88,10 +97,7 @@ final class Reputation {
     }
 
     private void load() {
-        if (!file.exists()) {
-            return;
-        }
-        YamlConfiguration y = YamlConfiguration.loadConfiguration(file);
+        YamlConfiguration y = file.load();
         for (String id : y.getKeys(false)) {
             ConfigurationSection s = y.getConfigurationSection(id);
             if (s == null) {
@@ -109,17 +115,14 @@ final class Reputation {
         }
     }
 
-    void save() {
+    /** Saves the scores: the snapshot is taken now, the writing can happen in the background. */
+    void save(Plugin plugin, boolean background) {
         YamlConfiguration y = new YamlConfiguration();
         scores.forEach((id, m) -> m.forEach((f, v) -> {
             if (v != 0) {
                 y.set(id + "." + f, Math.round(v * 10) / 10.0);
             }
         }));
-        try {
-            y.save(file);
-        } catch (IOException e) {
-            log.warning("Couldn't save the reputations: " + e.getMessage());
-        }
+        file.save(y, plugin, background);
     }
 }

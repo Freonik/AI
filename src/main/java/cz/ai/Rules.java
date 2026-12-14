@@ -5,6 +5,7 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
+import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.EnderPearl;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
@@ -12,6 +13,7 @@ import org.bukkit.entity.Projectile;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityDeathEvent;
@@ -20,14 +22,20 @@ import org.bukkit.event.entity.EntityShootBowEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.entity.ProjectileHitEvent;
 import org.bukkit.event.entity.ProjectileLaunchEvent;
+import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerItemConsumeEvent;
+import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * Watches how players treat the bots (reputation: first hits, cheese, kills, insults) and how they fight (the
@@ -43,17 +51,66 @@ final class Rules implements Listener {
         this.bots = bots;
     }
 
-    /** player -> when they last placed a block (ms) */
-    private final java.util.Map<UUID, Long> lastPlace = new java.util.HashMap<>();
+    /** A block a player placed (or a bucket they emptied): where and when (ms). */
+    private record Placed(Location at, long when) { }
+
+    /** A faction as chat names it: its name or its id, as a whole word. */
+    private record Mention(String faction, Pattern pattern) { }
+
+    /** What the chat thread needs, made on the main thread and replaced as a whole, never changed. */
+    private record Chat(List<Pattern> insults, List<Mention> mentions) { }
+
+    /** player -> the last block they placed */
+    private final Map<UUID, Placed> lastPlace = new HashMap<>();
+    /** volatile: the chat thread reads it, /ai reload replaces it */
+    private volatile Chat chat = new Chat(List.of(), List.of());
+
+    /** Reads the insults and the factions' names (after the factions are loaded); on the main thread. */
+    void read(FileConfiguration config) {
+        List<Pattern> insults = new ArrayList<>();
+        for (String w : config.getStringList("insults")) {
+            String t = w.toLowerCase(Locale.ROOT).trim();
+            if (!t.isEmpty()) {
+                insults.add(word(t));
+            }
+        }
+        List<Mention> mentions = new ArrayList<>();
+        for (Faction f : bots.factions) {
+            mentions.add(new Mention(f.id, word(f.name.toLowerCase(Locale.ROOT), f.id.replace('_', ' '))));
+        }
+        chat = new Chat(List.copyOf(insults), List.copyOf(mentions));
+    }
+
+    /** Any of these as a whole word (no letter right before or after it: "law" isn't in "lawn"). */
+    private static Pattern word(String... any) {
+        StringBuilder sb = new StringBuilder();
+        for (String a : any) {
+            sb.append(sb.isEmpty() ? "" : "|").append(Pattern.quote(a));
+        }
+        return Pattern.compile("(?<!\\p{L})(?:" + sb + ")(?!\\p{L})");
+    }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
-    public void onPlace(org.bukkit.event.block.BlockPlaceEvent e) {
-        lastPlace.put(e.getPlayer().getUniqueId(), System.currentTimeMillis());
+    public void onPlace(BlockPlaceEvent e) {
+        lastPlace.put(e.getPlayer().getUniqueId(), new Placed(e.getBlockPlaced().getLocation(), System.currentTimeMillis()));
+    }
+
+    /** Lava and water poured out count as placed blocks (a trap). */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPour(PlayerBucketEmptyEvent e) {
+        lastPlace.put(e.getPlayer().getUniqueId(), new Placed(e.getBlock().getLocation(), System.currentTimeMillis()));
     }
 
     @EventHandler
-    public void onQuit(org.bukkit.event.player.PlayerQuitEvent e) {
+    public void onQuit(PlayerQuitEvent e) {
         lastPlace.remove(e.getPlayer().getUniqueId());
+    }
+
+    /** Did the player place a block (or pour a bucket) within that many blocks of there, that recently? */
+    private boolean placedNear(UUID player, Location at, double radius, long withinMs) {
+        Placed pl = lastPlace.get(player);
+        return pl != null && System.currentTimeMillis() - pl.when() < withinMs && pl.at().getWorld() == at.getWorld()
+                && pl.at().distanceSquared(at) < radius * radius;
     }
 
     private double rep(String key, double def) {
@@ -69,49 +126,57 @@ final class Rules implements Listener {
         return false;
     }
 
-    private static Player playerBehind(Entity damager) {
-        if (damager instanceof Player p) {
-            return p;
+    /** Who is behind a hit: the attacker, the one who shot the projectile or lit the TNT. */
+    private static Entity cause(EntityDamageByEntityEvent e) {
+        Entity causing = e.getDamageSource().getCausingEntity();
+        if (causing != null) {
+            return causing;
         }
-        if (damager instanceof Projectile pr && pr.getShooter() instanceof Player p) {
-            return p;
-        }
-        return null;
+        Entity damager = e.getDamager();
+        return damager instanceof Projectile pr && pr.getShooter() instanceof Entity s ? s : damager;
+    }
+
+    private static boolean is(Entity e, Player p) {
+        return e != null && e.getUniqueId().equals(p.getUniqueId());
     }
 
     // ------------------------------------------------------------------ hits
 
+    /** Bots don't hurt each other (stray arrows, TNT). */
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onFriendlyFire(EntityDamageByEntityEvent e) {
+        if (bots.of(e.getEntity()) != null
+                && (bots.of(cause(e)) != null || bots.of(e.getDamager()) != null || bots.marked(e.getDamager()))) {
+            e.setCancelled(true);
+        }
+    }
+
+    /**
+     * A player hit a bot. On MONITOR and only if no one cancelled the hit: a hit that a protected area (or any other
+     * plugin) stopped doesn't count.
+     */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onHit(EntityDamageByEntityEvent e) {
         Bot victim = bots.of(e.getEntity());
+        if (victim == null || !(cause(e) instanceof Player p)) {
+            return;
+        }
         Entity damager = e.getDamager();
-        Bot shooterBot = damager instanceof Projectile pr && pr.getShooter() instanceof Entity s ? bots.of(s) : bots.of(damager);
-        // bots don't hurt each other (stray arrows, TNT)
-        if (victim != null && (shooterBot != null || bots.marked(damager))) {
-            e.setCancelled(true);
-            return;
-        }
-        if (victim == null) {
-            return;
-        }
-        Player p = playerBehind(damager);
-        if (p == null) {
-            return;
-        }
         UUID id = p.getUniqueId();
         // first hit: the player started it
-        if (victim.target != p && !victim.angryAt(p) && !bots.hostile(p, victim)) {
+        if (!is(victim.target, p) && !victim.angryAt(p) && !bots.hostile(p, victim)) {
             bots.reputation.add(id, victim.faction.id, rep("first-hit", -40), "first hit");
         }
-        // cheese: hitting a bot from up on blocks they placed themselves (pillaring) - not just a bot stuck on terrain
-        Long placed = lastPlace.get(id);
-        if (victim.targetAbove() && placed != null && System.currentTimeMillis() - placed < 15_000
+        // cheese: hitting the bot that fights them from up on blocks they just placed there themselves (pillaring) -
+        // not just a bot stuck on terrain
+        if (is(victim.target, p) && victim.targetAbove() && placedNear(id, p.getLocation(), 4, 15_000)
                 && bots.reputation.cheeseCounts(id)) {
             bots.reputation.add(id, victim.faction.id, rep("cheese", -10), "cheese");
         }
-        // the faction's bots nearby stand by their own
+        // the faction's bots nearby stand by their own (by id: after /ai reload old and new bots hold different
+        // faction objects)
         for (Bot b : bots.all()) {
-            if (b.faction == victim.faction && b.world() == victim.world()
+            if (b.faction.id.equals(victim.faction.id) && b.world() == victim.world()
                     && b.body.getLocation().distanceSquared(victim.body.getLocation()) < 32 * 32) {
                 b.angerAt(p, 60);
             }
@@ -136,7 +201,11 @@ final class Rules implements Listener {
         }
     }
 
-    /** A bot hurt by the world while a player fights it: lava, fire, suffocation, falling blocks - cheese. */
+    /**
+     * A bot hurt by a trap of the player it fights: lava, fire, suffocation, falling blocks... - cheese, but only when
+     * that player just placed a block or poured a bucket near the bot; lava or a cactus that was always there (or a
+     * wall a pearl threw the bot into) isn't their doing.
+     */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onWorldHurt(EntityDamageEvent e) {
         Bot b = bots.of(e.getEntity());
@@ -147,7 +216,9 @@ final class Rules implements Listener {
             case LAVA, SUFFOCATION, DROWNING, FALLING_BLOCK, CONTACT, HOT_FLOOR, BLOCK_EXPLOSION, CAMPFIRE, FREEZE -> true;
             default -> false;
         };
-        if (trap && b.target instanceof Player p && p.getLocation().distanceSquared(b.body.getLocation()) < 16 * 16
+        Location at = b.body.getLocation();
+        if (trap && b.target instanceof Player p && p.getWorld() == at.getWorld()
+                && p.getLocation().distanceSquared(at) < 16 * 16 && placedNear(p.getUniqueId(), at, 8, 60_000)
                 && bots.reputation.cheeseCounts(p.getUniqueId())) {
             bots.reputation.add(p.getUniqueId(), b.faction.id, rep("cheese", -10), "trap");
         }
@@ -156,14 +227,19 @@ final class Rules implements Listener {
     // ------------------------------------------------------------------ deaths
 
     @EventHandler
+    public void onBotDrops(EntityDeathEvent e) {
+        if (bots.of(e.getEntity()) != null && !plugin.getConfig().getBoolean("drops", false)) {
+            e.getDrops().clear();
+            e.setDroppedExp(0);
+        }
+    }
+
+    /** On MONITOR and only if it really died: a plugin that cancels the death keeps the bot alive (and ours). */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onBotDeath(EntityDeathEvent e) {
         Bot b = bots.of(e.getEntity());
         if (b == null) {
             return;
-        }
-        if (!plugin.getConfig().getBoolean("drops", false)) {
-            e.getDrops().clear();
-            e.setDroppedExp(0);
         }
         Player killer = e.getEntity().getKiller();
         if (killer == null && e.getDamageSource().getCausingEntity() instanceof Player p) {
@@ -180,7 +256,7 @@ final class Rules implements Listener {
         bots.died(b);
     }
 
-    @EventHandler
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onPlayerDeath(PlayerDeathEvent e) {
         Bot b = bots.of(e.getDamageSource().getCausingEntity());
         if (b != null) {
@@ -190,18 +266,26 @@ final class Rules implements Listener {
 
     // ------------------------------------------------------------------ chat
 
+    /**
+     * Runs on the chat thread: it touches only the message and the immutable {@link Chat}; the reputation is changed
+     * on the main thread.
+     */
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
     public void onChat(AsyncChatEvent e) {
+        Chat c = chat;
         String said = PlainTextComponentSerializer.plainText().serialize(e.message()).toLowerCase(Locale.ROOT);
         String text = said;
-        List<String> words = plugin.getConfig().getStringList("insults");
-        boolean insult = false;
-        for (Faction f : bots.factions) {  // naming a faction is no insult in itself
-            text = text.replace(f.name.toLowerCase(Locale.ROOT), " ").replace(f.id.replace('_', ' '), " ");
+        Set<String> named = new HashSet<>();
+        for (Mention m : c.mentions()) {  // naming a faction is no insult in itself
+            String without = m.pattern().matcher(text).replaceAll(" ");
+            if (!without.equals(text)) {
+                named.add(m.faction());
+                text = without;
+            }
         }
-        for (String w : words) {
-            String t = w.toLowerCase(Locale.ROOT).trim();
-            if (!t.isEmpty() && (" " + text + " ").matches("(?s).*[^\\p{L}]" + java.util.regex.Pattern.quote(t) + "[^\\p{L}].*")) {
+        boolean insult = false;
+        for (Pattern w : c.insults()) {
+            if (w.matcher(text).find()) {
                 insult = true;
                 break;
             }
@@ -212,20 +296,15 @@ final class Rules implements Listener {
         Player p = e.getPlayer();
         Bukkit.getScheduler().runTask(plugin, () -> {
             // the factions it was aimed at: named in the message, or with a bot within 24 blocks
-            Set<Faction> hit = new HashSet<>();
-            for (Faction f : bots.factions) {
-                if (said.contains(f.id.replace('_', ' ')) || said.contains(f.name.toLowerCase(Locale.ROOT))) {
-                    hit.add(f);
-                }
-            }
+            Set<String> hit = new HashSet<>(named);
             Location at = p.getLocation();
             for (Bot b : bots.all()) {
                 if (b.world() == at.getWorld() && b.body.getLocation().distanceSquared(at) < 24 * 24) {
-                    hit.add(b.faction);
+                    hit.add(b.faction.id);
                 }
             }
-            for (Faction f : hit) {
-                bots.reputation.add(p.getUniqueId(), f.id, rep("insult", -20), "insult");
+            for (String f : hit) {
+                bots.reputation.add(p.getUniqueId(), f, rep("insult", -20), "insult");
             }
         });
     }
