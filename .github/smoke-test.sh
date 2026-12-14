@@ -90,12 +90,12 @@ if wait_for 'Done (' 600; then
     fi
   done
   for _ in $(seq 1 200); do
-    [ "$(grep -c 'Duel law 1.00 vs 0.60: .* won in ' "$LOG")" -ge "$DUELS" ] && break
+    [ "$(grep -c '\[AI\] Duel law 1.00 vs 0.60: .* won in ' "$LOG")" -ge "$DUELS" ] && break
     sleep 1
   done
-  grep -o 'Duel law .* won in .*' "$LOG" | while read -r line; do echo "::notice::$line"; done || true
-  strong=$(grep -c 'Duel law 1.00 vs 0.60: 1.00 won' "$LOG" || true)
-  weak=$(grep -c 'Duel law 1.00 vs 0.60: 0.60 won' "$LOG" || true)
+  grep -o '\[AI\] Duel law .* won in .*' "$LOG" | while read -r line; do echo "::notice::$line"; done || true
+  strong=$(grep -c '\[AI\] Duel law 1.00 vs 0.60: 1.00 won' "$LOG" || true)
+  weak=$(grep -c '\[AI\] Duel law 1.00 vs 0.60: 0.60 won' "$LOG" || true)
   echo "::notice::skill 1.0 won $strong of $DUELS duels, skill 0.6 won $weak"
   [ "$strong" -ge $((DUELS * 2 / 3)) ] && [ "$strong" -gt "$weak" ] \
     || fail "skill doesn't matter enough: skill 1.0 won $strong of $DUELS duels against 0.6 (0.6 won $weak)"

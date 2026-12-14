@@ -293,12 +293,12 @@ final class Bot {
     }
 
     /**
-     * Where it aims: where it saw the target {@link #reaction()} ticks ago, led by the target's motion (the sharper,
-     * the closer to where it is now), plus its aim error.
+     * Where it aims: where it saw the target {@link #reaction()} ticks ago, led by the motion it saw then (so a target
+     * that changes direction throws a slow bot off longer), plus its aim error.
      */
     private Location aimPoint(LivingEntity t) {
         int late = reaction();
-        Vector at = seen(late).at().clone().add(motion(late).multiply(late * skill)).add(new Vector(0, t.getHeight() * 0.8, 0));
+        Vector at = seen(late).at().clone().add(motion(late).multiply(late)).add(new Vector(0, t.getHeight() * 0.8, 0));
         Location eye = body.getEyeLocation();
         Vector rel = at.subtract(eye.toVector());
         rel.rotateAroundY(Math.toRadians(aimYaw));
@@ -323,8 +323,8 @@ final class Bot {
             learn(p, (Player) t, dir, d);
         }
         if (age % 6 == 0) {  // the hand isn't steady: a new aim error now and then (none at skill 1)
-            aimYaw = r.nextGaussian() * 6 * (1 - skill);
-            aimPitch = r.nextGaussian() * 3 * (1 - skill);
+            aimYaw = r.nextGaussian() * 4 * (1 - skill);
+            aimPitch = r.nextGaussian() * 2 * (1 - skill);
         }
 
         // golden apple when it gets low and has a moment (not again while the last one still heals)
