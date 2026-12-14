@@ -200,9 +200,9 @@ if wait_for 'Done (' 600; then
   echo "$line" | grep -q ": alive" && [ "$(num "$line" totems || echo 0)" = 1 ] \
     || fail "the totem of undying didn't save the bot: $line"
   # teamwork (/ai drill): three law bots against a buffed husk (iron, 60 health, Strength), and one alone against
-  # another; four drills side by side. The three must spread round their husk (the widest angle between two of
+  # another; six drills side by side. The three must spread round their husk (the widest angle between two of
   # them, seen from the husk: median 90 degrees or more, on average) and kill it faster than one bot alone does.
-  DRILLS=4
+  DRILLS=6
   for i in $(seq 0 $((DRILLS - 1))); do
     X=$((i * 48)); Z=400
     cmd "forceload add $((X - 16)) $((Z - 16)) $((X + 32)) $((Z + 48))"
