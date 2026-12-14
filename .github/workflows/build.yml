@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'agent/**' ]
   workflow_dispatch:
 
 permissions:
@@ -34,6 +34,7 @@ jobs:
           path: target/smoke/console.log
 
       - name: Publish the release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
