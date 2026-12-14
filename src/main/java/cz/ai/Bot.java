@@ -116,7 +116,9 @@ final class Bot {
     private int seenCount;
 
     /** for /ai spar and /ai duel */
-    int hitsDone, critsDone, missed, ticksFighting, applesDone, applesEaten;
+    int hitsDone, critsDone, missed, ticksFighting;
+    /** golden apples the server took (eaten), those of them that gave their effects, and bites cut short */
+    int applesDone, applesEaten, bitesCut;
 
     Bot(Bots bots, Faction faction, Mannequin body, String name) {
         this.bots = bots;
@@ -678,6 +680,16 @@ final class Bot {
         body.swingMainHand();
     }
 
+    /** Its pearl landed there: as a player's, it is there (looking the same way), the fall forgotten, 5 damage. */
+    void pearlLanded(Location to) {
+        to.setYaw(body.getLocation().getYaw());
+        to.setPitch(body.getLocation().getPitch());
+        body.teleport(to);
+        body.setFallDistance(0);
+        body.damage(5, DamageSource.builder(DamageType.ENDER_PEARL).build());
+        body.getWorld().playSound(to, Sound.ENTITY_PLAYER_TELEPORT, 1f, 1f);
+    }
+
     private void throwTnt(LivingEntity t) {
         tnt--;
         tntCooldown = 120;
@@ -693,17 +705,30 @@ final class Bot {
         bomb.getLocation();
     }
 
-    /** Starts eating a golden apple; the server finishes it as a player's (1.6 s, Regeneration II, Absorption). */
-    private void startEating() {
+    /**
+     * Starts eating a golden apple; the server finishes it as a player's (32 ticks of its own body's ticking, then
+     * Regeneration II and Absorption). The apple counts as eaten only once the server took it ({@link #eat}).
+     */
+    void startEating() {
         lowerShield();
         drawTicks = 0;
         sprinting = false;
-        gapples--;
         eatTicks = 40;  // a safety limit; eating takes 32 ticks
         setHeld(ItemStack.of(Material.GOLDEN_APPLE));
         body.startUsingItem(EquipmentSlot.HAND);
     }
 
+    /** Is it in the middle of eating a golden apple? */
+    boolean eating() {
+        return eatTicks > 0;
+    }
+
+    /**
+     * A tick of eating: it backs off slowly. The bite is over once the server no longer has the apple in use, or at
+     * the safety limit. Eaten only if the apple is gone from its hand - the server took it and gave its effects; else
+     * the bite was cut short (another item in hand, the use cleared, or a body the server didn't tick - out of the
+     * chunks that tick entities - so the 32 ticks never passed) and the apple is still there for the next try.
+     */
     private void eat() {
         eatTicks--;
         if (target != null) {  // back off while eating, slowly (the apple is in use)
@@ -713,15 +738,26 @@ final class Bot {
                         WALK * USING_ITEM);
             }
         }
-        if (!body.hasActiveItem() || eatTicks == 0) {  // eaten (or interrupted)
-            eatTicks = 0;
+        boolean using = body.hasActiveItem();
+        if (using && eatTicks > 0) {
+            return;
+        }
+        eatTicks = 0;
+        if (using) {
             body.clearActiveItem();
+        }
+        if (body.getEquipment().getItemInMainHand().isEmpty()) {
+            gapples--;
             applesDone++;
-            if (body.hasPotionEffect(PotionEffectType.ABSORPTION)) {
+            // its own effects: no bite starts while Regeneration is on, and no other food gives Regeneration II
+            PotionEffect regen = body.getPotionEffect(PotionEffectType.REGENERATION);
+            if (regen != null && regen.getAmplifier() >= 1 && body.hasPotionEffect(PotionEffectType.ABSORPTION)) {
                 applesEaten++;
             }
-            setHeld(faction.weapon);
+        } else {
+            bitesCut++;
         }
+        setHeld(faction.weapon);
     }
 
     // ------------------------------------------------------------------ learning

@@ -67,6 +67,7 @@ reputations add up to -100 or lower is a criminal: the LAW hunts them too.
 | `/ai spar <faction> [x y z]` | a test fight against a husk in iron armour; the result is logged |
 | `/ai duel <faction> <skill1> <skill2> [x y z]` | two of the faction's bots with these skills fight each other; logged |
 | `/ai move <move> <faction> x y z` | tries one technique, the kit handed out, logged: `smash`, `spear`, `tower`, `potions` (test fights against a husk), `clutch` (knocked off a 20-block pillar), `dodge` (6 arrows), `totem` |
+| `/ai eat <faction> x y z` | a bot eats golden apples, each bite disturbed its own way (another item, knockback, a pearl, a totem, a chunk that doesn't tick entities); logged: a bite cut short keeps the apple |
 | `/ai drill <faction> [x y z]` | three of the faction's bots against a buffed husk, one alone against another; logged |
 | `/ai rep <player> [reset]` | what each faction thinks of them |
 | `/ai profile <player>` | how they fight, as the bots learnt it |

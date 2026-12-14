@@ -8,8 +8,6 @@ import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
-import org.bukkit.damage.DamageSource;
-import org.bukkit.damage.DamageType;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.EnderPearl;
 import org.bukkit.entity.Entity;
@@ -388,15 +386,9 @@ final class Rules implements Listener {
             return;
         }
         Location to = pearl.getLocation();
-        to.setYaw(b.body.getLocation().getYaw());
-        to.setPitch(b.body.getLocation().getPitch());
         pearl.remove();
         e.setCancelled(true);
-        // as a player's pearl: there, the fall forgotten, 5 damage
-        b.body.teleport(to);
-        b.body.setFallDistance(0);
-        b.body.damage(5, DamageSource.builder(DamageType.ENDER_PEARL).build());
-        b.body.getWorld().playSound(to, org.bukkit.Sound.ENTITY_PLAYER_TELEPORT, 1f, 1f);
+        b.pearlLanded(to);
     }
 
     @EventHandler(ignoreCancelled = true)

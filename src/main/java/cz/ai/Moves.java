@@ -714,7 +714,7 @@ final class Moves {
     /**
      * A totem of undying in the off hand (instead of the shield) once it gets low - the game itself then saves it
      * from a death, as a player's; after one pops, the next one, after its reaction time. Healthy again, the shield
-     * goes back and the totem back into the bag.
+     * goes back and the totem back into the bag. A golden apple being eaten meanwhile isn't interrupted.
      */
     private void totem() {
         EntityEquipment eq = body.getEquipment();
@@ -739,7 +739,9 @@ final class Moves {
             }
             return;
         }
-        bot.lowerShield();
+        if (!bot.eating()) {  // a raised shield goes down first; a bite goes on (the apple is in the other hand)
+            bot.lowerShield();
+        }
         if (keptOffhand == null && !off.isEmpty()) {
             keptOffhand = off.clone();
         }

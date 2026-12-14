@@ -12,6 +12,7 @@ import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.Bukkit;
+import org.bukkit.Chunk;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
@@ -47,6 +48,8 @@ public final class AiPlugin extends JavaPlugin {
 
     /** the techniques /ai move tries out */
     private static final List<String> MOVES = List.of("smash", "spear", "tower", "potions", "clutch", "dodge", "totem");
+    /** the bites of a golden apple /ai eat tries, each disturbed its own way */
+    private static final List<String> BITES = List.of("still", "switch", "cleared", "totem", "knockback", "pearl", "frozen");
     /** ticks a test fight's bot stays after the fight, to take down what it built */
     private static final int LINGER = 60;
 
@@ -188,6 +191,11 @@ public final class AiPlugin extends JavaPlugin {
                                         .then(Commands.argument("y", DoubleArgumentType.doubleArg())
                                                 .then(Commands.argument("z", DoubleArgumentType.doubleArg())
                                                         .executes(ctx -> move(ctx, at(ctx)))))))))
+                .then(Commands.literal("eat").then(Commands.argument("faction", StringArgumentType.word()).suggests(factions)
+                        .then(Commands.argument("x", DoubleArgumentType.doubleArg())
+                                .then(Commands.argument("y", DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("z", DoubleArgumentType.doubleArg())
+                                                .executes(ctx -> eat(ctx, at(ctx))))))))
                 .then(Commands.literal("rep").then(Commands.argument("player", StringArgumentType.word()).suggests(players)
                         .executes(ctx -> rep(ctx, false))
                         .then(Commands.literal("reset").executes(ctx -> rep(ctx, true)))))
@@ -454,6 +462,100 @@ public final class AiPlugin extends JavaPlugin {
     }
 
     /**
+     * Golden apples eaten under fire: a bot with an apple for each of {@link #BITES}, each bite (from 6 health, its
+     * effects cleared) disturbed its own way: not at all (still); 10 ticks in another item in hand (switch), the use
+     * cleared (cleared), a hit with knockback (knockback), its pearl landing (pearl); a totem going into the off hand
+     * (totem, a bot that gets low); or the whole bite in a loaded chunk that doesn't tick entities, so the server
+     * never ticks its body (frozen). Logs how each bite ended - eaten (an apple fewer, with its effects), kept (cut
+     * short: no apple used, no effects) or wrong - and the apples eaten, with effects, cut short and left.
+     */
+    private int eat(CommandContext<CommandSourceStack> ctx, Location at) {
+        Faction f = faction(ctx);
+        if (f == null) {
+            return 0;
+        }
+        Bot b = bots.spawn(f, at);
+        b.gapples = BITES.size();
+        Location frozen = frozenSpot(at);
+        List<String> ends = new ArrayList<>();
+        int[] s = {-1, 0, 0, 0, 0, 0};  // the bite, ticks into it; apples left, eaten, with effects, cut short before it
+        BukkitTask[] task = new BukkitTask[1];
+        task[0] = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            if (s[0] >= 0 && b.alive()) {
+                String bite = BITES.get(s[0]);
+                if (++s[1] == 10) {
+                    switch (bite) {
+                        case "switch" -> b.setHeld(f.weapon);
+                        case "cleared" -> b.body.clearActiveItem();
+                        case "knockback" -> {
+                            b.body.damage(2);
+                            b.body.knockback(0.5, 1, 0);
+                        }
+                        case "pearl" -> b.pearlLanded(b.body.getLocation().add(3, 0, 0));
+                        default -> { }
+                    }
+                }
+                if (b.eating() && s[1] < 60) {
+                    return;
+                }
+                int used = s[2] - b.gapples, ate = b.applesDone - s[3], good = b.applesEaten - s[4], cut = b.bitesCut - s[5];
+                boolean effects = b.body.hasPotionEffect(PotionEffectType.ABSORPTION);
+                boolean tested = switch (bite) {
+                    case "totem" -> b.body.getEquipment().getItemInOffHand().getType() == Material.TOTEM_OF_UNDYING;
+                    case "frozen" -> frozen != null;
+                    default -> true;
+                };
+                ends.add(bite + " " + (!tested ? "untested" : used == 1 && ate == 1 && good == 1 && cut == 0 ? "eaten"
+                        : used == 0 && ate == 0 && cut == 1 && !effects ? "kept" : "wrong"));
+                if (frozen != null && bite.equals("frozen")) {
+                    b.body.teleport(at);
+                }
+            }
+            if (!b.alive() || ++s[0] == BITES.size()) {
+                String line = String.format(Locale.ROOT, "Eat %s: %s; apples %d/%d, cut short %d, left %d of %d", f.id,
+                        b.alive() ? String.join(", ", ends) : "died", b.applesEaten, b.applesDone, b.bitesCut, b.gapples,
+                        BITES.size());
+                getLogger().info(line);
+                say(ctx, line);
+                b.body.remove();
+                bots.forget(b);
+                task[0].cancel();
+                return;
+            }
+            String bite = BITES.get(s[0]);
+            b.body.clearActivePotionEffects();
+            b.body.setHealth(6);
+            if (bite.equals("totem")) {
+                b.moves.totems = 1;
+            } else if (bite.equals("frozen") && frozen != null) {
+                b.body.teleport(frozen);
+            }
+            s[1] = 0;
+            s[2] = b.gapples;
+            s[3] = b.applesDone;
+            s[4] = b.applesEaten;
+            s[5] = b.bitesCut;
+            b.startEating();
+        }, 1L, 1L);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /**
+     * A spot east of there in a loaded chunk that doesn't tick entities (as just past a force-loaded area), or null.
+     */
+    private static Location frozenSpot(Location at) {
+        World w = at.getWorld();
+        for (int k = 1; k <= 8; k++) {
+            Location l = at.clone().add(16 * k, 0, 0);
+            int cx = l.getBlockX() >> 4, cz = l.getBlockZ() >> 4;
+            if (w.isChunkLoaded(cx, cz) && w.getChunkAt(cx, cz).getLoadLevel() != Chunk.LoadLevel.ENTITY_TICKING) {
+                return l;
+            }
+        }
+        return null;
+    }
+
+    /**
      * A test of teamwork: three of the faction's bots against a buffed husk (iron armour and sword, 60 health,
      * Strength), and 32 blocks off one bot alone against another. Logs how long each took, and how the three spread
      * round their husk: each tick that one of them is at it and two are within 16 blocks of it, the widest angle
@@ -609,10 +711,10 @@ public final class AiPlugin extends JavaPlugin {
             if (aDown || bDown || t[0] >= 2400) {
                 String winner = aDown == bDown ? "nobody" : String.format(Locale.ROOT, "%.2f", aDown ? s2 : s1);
                 String line = String.format(Locale.ROOT,
-                        "%s: %s won in %d ticks (hits %d/%d, crits %d/%d, missed %d/%d, health %.1f/%.1f, apples %d/%d %d/%d)",
+                        "%s: %s won in %d ticks (hits %d/%d, crits %d/%d, missed %d/%d, health %.1f/%.1f, apples %d/%d %d/%d, bites cut short %d/%d)",
                         name, winner, t[0], a.hitsDone, b.hitsDone, a.critsDone, b.critsDone, a.missed, b.missed,
                         aDown ? 0 : a.body.getHealth(), bDown ? 0 : b.body.getHealth(),
-                        a.applesEaten, a.applesDone, b.applesEaten, b.applesDone);
+                        a.applesEaten, a.applesDone, b.applesEaten, b.applesDone, a.bitesCut, b.bitesCut);
                 getLogger().info(line);
                 say(ctx, line);
                 for (Bot x : List.of(a, b)) {

@@ -4,7 +4,9 @@
 # skill-0.6 bot with the same gear in most duels (/ai duel), and bots find their way through an obstacle course
 # (/ai course) to a husk standing still behind walls, a fence and two steps, the top players' techniques work
 # (/ai move: mace smash, spear, towering, potions, water clutch, dodging arrows, totem), and three bots work as a team
-# (/ai drill): they spread round a buffed husk and kill it faster than one bot does. Also the data files (a broken
+# (/ai drill): they spread round a buffed husk and kill it faster than one bot does. Golden apples (/ai eat): a bite
+# cut short (another item, knockback, a pearl, a body the server doesn't tick) uses no apple, a finished one gives
+# its effects. Also the data files (a broken
 # one is kept aside, scores and learnt tactics survive a restart), /ai reload (a broken config.yml is refused, bots
 # stay) and player lookups that don't block.
 set -euo pipefail
@@ -74,7 +76,7 @@ if wait_for 'Done (' 600; then
   DUELS=6
   for i in $(seq 0 $((DUELS - 1))); do
     x=$((i * 48))
-    cmd "forceload add $((x - 16)) 80 $((x + 16)) 112"
+    cmd "forceload add $((x - 32)) 48 $((x + 32)) 144"  # room to chase, back off and pearl in ticking chunks
   done
   sleep 5
   i=0
@@ -199,6 +201,25 @@ if wait_for 'Done (' 600; then
   line=$(move_line "Totem null"); echo "::notice::$line"
   echo "$line" | grep -q ": alive" && [ "$(num "$line" totems || echo 0)" = 1 ] \
     || fail "the totem of undying didn't save the bot: $line"
+  # golden apples under fire (/ai eat): one bite left alone, the others disturbed - another item in hand, the use
+  # cleared, a totem into the off hand, knockback, a pearl landing, a whole bite where the server doesn't tick the
+  # body (a loaded chunk next to the force-loaded ones). A bite cut short uses no apple; a finished one gives its effects.
+  cmd "forceload add -16 484 16 516"
+  sleep 3
+  cmd "ai eat law 0.5 -60 500.5"
+  if wait_for "Eat law: " 60; then
+    line=$(grep -o "Eat law: .*" "$LOG" | tail -1)
+    echo "::notice::$line"
+    for want in "still eaten" "switch kept" "cleared kept" "totem eaten" "frozen kept"; do
+      echo "$line" | grep -q "$want" || fail "golden apples: no $want ($line)"
+    done
+    echo "$line" | grep -qE 'wrong|untested|died' && fail "golden apples: a bite went wrong ($line)"
+    read -r good eaten <<< "$(echo "$line" | grep -oE 'apples [0-9]+/[0-9]+' | grep -oE '[0-9]+' | xargs || true)"
+    [ "${good:-x}" = "${eaten:-y}" ] || fail "golden apples: eaten without their effects ($line)"
+    [ "$(num "$line" left || echo x)" = "$((7 - ${eaten:-0}))" ] || fail "golden apples: a bite cut short used an apple ($line)"
+  else
+    fail "no result of the golden apples (/ai eat)"
+  fi
   # teamwork (/ai drill): three law bots against a buffed husk (iron, 60 health, Strength), and one alone against
   # another; six drills side by side. The three must spread round their husk (the widest angle between two of
   # them, seen from the husk: median 90 degrees or more, on average) and kill it faster than one bot alone does.
