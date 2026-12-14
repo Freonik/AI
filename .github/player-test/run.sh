@@ -69,6 +69,8 @@ generate-structures=false
 spawn-monsters=false
 difficulty=normal
 pvp=true
+white-list=false
+enforce-whitelist=false
 P
 
 cd "$HERE"

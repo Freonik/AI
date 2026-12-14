@@ -346,6 +346,8 @@ async function main () {
     console.log(`${p} enabled: ${loaded}`)
   }
   for (const g of ['spawn_mobs false', 'doMobSpawning false', 'advance_time false', 'doDaylightCycle false']) cmd(`gamerule ${g}`)
+  cmd('whitelist off')
+  cmd(`whitelist add ${NAME}`)
   cmd('time set noon')
   cmd('difficulty normal')
   for (let x = -16; x <= 192; x += 48) cmd(`forceload add ${x} -16 ${x + 32} 16`)
