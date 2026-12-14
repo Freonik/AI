@@ -23,6 +23,11 @@ jobs:
       - name: Build plugin
         run: mvn -B -q package
 
+      - name: Unit tests ran (mvn -q hides them; a failing one fails the build above)
+        run: |
+          ls target/surefire-reports/TEST-*.xml >/dev/null || { echo "::error::no unit test reports"; exit 1; }
+          grep -ho '<testsuite [^>]*' target/surefire-reports/TEST-*.xml | grep -o 'name="[^"]*"\|tests="[0-9]*"\|failures="[0-9]*"' | paste -sd ' '
+
       - name: Real Paper 26.3 server (factions load, each faction's bot wins a test fight)
         run: MC_VERSION=26.3 bash .github/smoke-test.sh
 
