@@ -148,9 +148,9 @@ if wait_for 'Done (' 600; then
     fi
   done
   # teamwork (/ai drill): three law bots against a buffed husk (iron, 60 health, Strength), and one alone against
-  # another; three drills side by side. The three must spread round their husk (the widest angle between two of
+  # another; four drills side by side. The three must spread round their husk (the widest angle between two of
   # them, seen from the husk: median 90 degrees or more, on average) and kill it faster than one bot alone does.
-  DRILLS=3
+  DRILLS=4
   for i in $(seq 0 $((DRILLS - 1))); do
     X=$((i * 48)); Z=300
     cmd "forceload add $((X - 16)) $((Z - 16)) $((X + 32)) $((Z + 48))"

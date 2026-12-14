@@ -438,8 +438,9 @@ final class Bot {
             sprinting = false;
         }
 
-        // a jump for a critical hit, timed so that it starts falling as the swing becomes fully charged
-        int ready = ticksToCharge();
+        // a jump for a critical hit, timed so that it starts falling as the swing becomes fully charged - or, when a
+        // mate's hit made the target invulnerable for longer, as it can be hurt again
+        int ready = Math.max(ticksToCharge(), t.getNoDamageTicks() - t.getMaximumNoDamageTicks() / 2);
         if (wantCrit && !critPlanned && knocked < 0 && body.isOnGround() && !body.isInWater() && !body.isClimbing()
                 && shieldTicks == 0 && d < reach + 1.2 && ready >= 2 && ready <= critLead) {
             critPlanned = true;

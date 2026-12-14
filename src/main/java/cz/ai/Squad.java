@@ -20,8 +20,8 @@ import java.util.concurrent.ThreadLocalRandom;
  * <ul>
  * <li>focus fire: a bot joins the target its mates already fight (the one most of them are on) instead of picking
  * its own, from further away when the target is on the faction's land (a raid);</li>
- * <li>before going after a player who hasn't attacked them, they gather: each waits loosely around a point 13 blocks
- * from the player, on their side, until enough of them are there (two, or three on their own land), the player
+ * <li>before going after a player who hasn't attacked them, they gather: each waits 13 blocks from the player, on
+ * its side (those on one side in a loose bunch, those on both sides closing in from both), until enough of them are there (two, or three on their own land), the player
  * comes at them or attacks one, or 15 s passed - then they go in together, each a few ticks apart;</li>
  * <li>roles: the main fighter (the nearest) fights as a bot alone does, the others flank - round to the far side of
  * the target from the main fighter (two flankers: a third of the way round each) - and with three or more, one with a
@@ -42,7 +42,7 @@ final class Squad {
     private static final int UPDATE = 5;
     /** how long they wait for each other at most, and how long an engagement without bots is remembered (ticks) */
     private static final int WAIT = 300, FORGET = 200;
-    /** blocks: the rally point from the target, how far a bot joins its mates (on the faction's land: a raid) */
+    /** blocks: where they wait from the target, how far a bot joins its mates (on the faction's land: a raid) */
     private static final double RALLY = 13, JOIN = 48, RAID = 80;
     /** blocks: how close mates stand at most, how far a hurt one steps out before it eats; the health that is hurt */
     private static final double SPACING = 2.0, STEP_OUT = 8, LOW = 8;
@@ -68,8 +68,8 @@ final class Squad {
         final Map<Bot, Member> members = new LinkedHashMap<>();
         boolean gathering;
         int since, wentIn, seen;
-        /** where they gather: on their side of the target */
-        Vector rally;
+        /** which way from the target most of them are (flat, length 1) */
+        Vector side;
         Bot main;
 
         Engagement(String faction) {
@@ -153,13 +153,13 @@ final class Squad {
         if (side.lengthSquared() < 1e-4) {
             side = new Vector(1, 0, 0);
         }
-        e.rally = at.toVector().add(side.normalize().multiply(RALLY));
+        e.side = side.normalize();
         roles(e, list, at);
     }
 
     /**
-     * Time to go in: the target isn't a player, or it attacked one of them or came close, or enough of them are at the
-     * rally point - two, three for a raid on their own land, fewer if there aren't more of them about - or they waited
+     * Time to go in: the target isn't a player, or it attacked one of them or came close, or enough of them wait at
+     * their places - two, three for a raid on their own land, fewer if there aren't more of them about - or they waited
      * long enough.
      */
     private boolean goIn(Engagement e, List<Bot> list, Location at) {
@@ -171,7 +171,7 @@ final class Squad {
             if (b.angryAt(p) || horizontal(b.body.getLocation(), at) < 8) {
                 return true;
             }
-            if (e.rally != null && horizontal(b.body.getLocation(), e.rally) < 5) {
+            if (e.side != null && horizontal(b.body.getLocation(), waitAt(e, b, at)) < 5) {
                 ready++;
             }
         }
@@ -306,12 +306,12 @@ final class Squad {
     /**
      * Where the bot should wait instead of fighting, or null to fight: a hurt one steps out (away from the target,
      * then eats); while they gather - and for its own moment of reaction once they go in - its loose place near the
-     * rally point.
+     * waiting place ({@link #waitAt}).
      */
     Location post(Bot bot, LivingEntity t) {
         Member m = member(bot, t);
         Engagement e = of.get(bot);
-        if (m == null || e.rally == null) {
+        if (m == null || e.side == null) {
             return null;
         }
         Location at = t.getLocation(), me = bot.body.getLocation();
@@ -328,9 +328,24 @@ final class Squad {
         if (!e.gathering && ticks >= e.wentIn + m.delay) {
             return null;
         }
+        return waitAt(e, bot, at);
+    }
+
+    /**
+     * Where a bot waits while they gather: 13 blocks from the target, on its own side - pulled halfway round to
+     * where most of them are when that is the same half, so that bots coming from one side bunch up and bots from
+     * both sides close in from both - a little off to the side by its place in the bunch and its drift.
+     */
+    private Location waitAt(Engagement e, Bot bot, Location at) {
+        Member m = e.members.get(bot);
+        Vector own = bot.body.getLocation().toVector().subtract(at.toVector()).setY(0);
+        own = own.lengthSquared() < 1e-4 ? e.side.clone() : own.normalize();
+        Vector dir = own.dot(e.side) > 0 ? own.clone().add(e.side) : own.clone();
+        dir = dir.lengthSquared() < 1e-4 ? own : dir.normalize();
         int i = new ArrayList<>(e.members.keySet()).indexOf(bot);
-        double a = i * 2.4 + m.drift * 2, r = i == 0 ? 0.5 : 2.5;  // a loose bunch round the rally point
-        return new Location(at.getWorld(), e.rally.getX() + Math.cos(a) * r, at.getY(), e.rally.getZ() + Math.sin(a) * r);
+        double lateral = m.drift * 3 + (i == 0 ? 0 : (i % 2 == 1 ? 2.5 : -2.5) * ((i + 1) / 2));
+        Vector p = at.toVector().add(dir.clone().multiply(RALLY)).add(new Vector(-dir.getZ(), 0, dir.getX()).multiply(lateral));
+        return new Location(at.getWorld(), p.getX(), at.getY(), p.getZ());
     }
 
     /** Is it a hurt one stepping out, not yet far enough to eat? */
@@ -405,10 +420,6 @@ final class Squad {
     }
 
     private static double horizontal(Location a, Location b) {
-        return Math.hypot(a.getX() - b.getX(), a.getZ() - b.getZ());
-    }
-
-    private static double horizontal(Location a, Vector b) {
         return Math.hypot(a.getX() - b.getX(), a.getZ() - b.getZ());
     }
 }

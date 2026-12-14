@@ -342,6 +342,39 @@ async function soulKeepers () {
   }
 }
 
+/**
+ * (g) A hostile player (two insults naming the LAW: -40) on the law's land, a law bot 18 blocks off and another 40
+ * blocks off on the other side: the near one doesn't go in alone - the first hit comes with both bots near the player.
+ */
+async function gather () {
+  await reset(200, 0, KIT)
+  bot.chat('law noob')
+  await sleep(1500)
+  bot.chat('law trash')
+  await sleep(1500)
+  const repNow = await rep('The LAW')
+  await spawnBot('law', 160, 0) // the far one first: the near one counts it when it spots the player
+  await sleep(500)
+  await spawnBot('law', 218, 0)
+  const start = Date.now()
+  let near = null
+  let nearest = null
+  const onHurt = (entity, source) => {
+    if (entity !== bot.entity || near !== null || !source || source.name !== 'mannequin') return
+    const bots = Object.values(bot.entities).filter(e => e.name === 'mannequin')
+    near = bots.filter(e => e.position.distanceTo(bot.entity.position) < 12).length
+    nearest = Math.min(...bots.map(e => Math.round(e.position.distanceTo(bot.entity.position) * 10) / 10))
+  }
+  bot.on('entityHurt', onHurt)
+  await waitFor(() => near !== null, 40_000, 100)
+  bot.removeListener('entityHurt', onHurt)
+  return {
+    metrics: { rep: repNow, secondsToFirstHit: near === null ? null : Math.round((Date.now() - start) / 100) / 10,
+      botsNearAtFirstHit: near, nearestBot: nearest },
+    ok: repNow !== null && repNow <= -30 && near !== null && near >= 2
+  }
+}
+
 // ------------------------------------------------------------------ main
 
 async function main () {
@@ -366,7 +399,8 @@ async function main () {
     ['b', 'first hit: -40, the bot fights back (duel)', firstHitAndDuel],
     ['c', 'pillar 3 up and hit: cheese -10', cheese],
     ['e', 'the profile learnt the fights', profile],
-    ['f', 'Soul Keepers attack on sight', soulKeepers]
+    ['f', 'Soul Keepers attack on sight', soulKeepers],
+    ['g', 'two law bots gather before they attack a hostile player', gather]
   ]
   let failed = 0
   for (const [id, title, run] of scenarios) {
