@@ -108,7 +108,6 @@ if wait_for 'Done (' 600; then
   echo "::notice::$line"
   [ "$(echo "$line" | grep -oE '[0-9]+ with' | grep -oE '[0-9]+')" = 0 ] || fail "a bot shows its faction under its name: $line"
   grep -q '\[The LAW\]' "$LOG" || fail "/ai list doesn't show the bots' faction"
-  cmd "data get entity @e[type=minecraft:mannequin,limit=1] profile"
   names=$(grep -oE 'Spawned [^ ]+ \(' "$LOG" | sed -E 's/^Spawned (.+) \($/\1/' | sort -u || true)
   echo "::notice::bot names: $(echo $names)"
   [ "$(echo "$names" | wc -w)" -ge 10 ] || fail "too few bot names to check: $names"
