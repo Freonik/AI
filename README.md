@@ -30,9 +30,17 @@ bots back like players.
   are hard; the Royal Army (0.6) is beatable.
 - `reach` is their melee reach in blocks, eyes to hitbox: 2.8 by default, a bit less than a player's 3.0.
 
+The top players' techniques come on top, each only as good as the skill: sidestepping arrows and rushing a player
+who eats or draws a bow (from the skill alone), and with optional gear (off for every faction until `config.yml`
+gives it - `mace` with `wind-charges`, `spear`, `water-bucket`, `blocks`, `healing-potions`, `strength-potions`,
+`totems`): the wind charge and mace smash (the smash bonus counted as the game does), the spear's charge and jab,
+the water clutch after a fall (never in the nether or the Underworld), towering up to someone perched on blocks (and
+taking the tower down after), splash potions of healing and strength, and a totem of undying in the off hand when low.
+
 A faction's bots fight as a team: they go after the one target most of them are on (from up to 80 blocks on their
-own land - a raid), and before going after a player who hasn't attacked them they gather loosely on one side and
-wait for each other (two, three on their land, 15 s at most) - then go in together. The nearest fights head-on, the
+own land - a raid), and before going after a player who hasn't attacked them they wait 13 blocks off, each on its
+side (a loose bunch from one side, a pincer from two), for each other (two, three on their land, 15 s at most) - then
+go in together. The nearest fights head-on, the
 others flank round to the far side, with three one with a bow or crossbow covers from a distance; they keep out of
 each other's way, and a hurt one with apples steps out to eat while another steps in.
 
@@ -58,6 +66,7 @@ reputations add up to -100 or lower is a criminal: the LAW hunts them too.
 | `/ai spawn <faction> [x y z]` | a bot here |
 | `/ai spar <faction> [x y z]` | a test fight against a husk in iron armour; the result is logged |
 | `/ai duel <faction> <skill1> <skill2> [x y z]` | two of the faction's bots with these skills fight each other; logged |
+| `/ai move <move> <faction> x y z` | tries one technique, the kit handed out, logged: `smash`, `spear`, `tower`, `potions` (test fights against a husk), `clutch` (knocked off a 20-block pillar), `dodge` (6 arrows), `totem` |
 | `/ai drill <faction> [x y z]` | three of the faction's bots against a buffed husk, one alone against another; logged |
 | `/ai rep <player> [reset]` | what each faction thinks of them |
 | `/ai profile <player>` | how they fight, as the bots learnt it |

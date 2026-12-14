@@ -14,6 +14,15 @@
 # reach: the bots' melee reach in blocks, from the eyes to the target's hitbox (a player's is 3.0; default 2.8).
 # names: the bots' names when they don't look like players (look-like-players: false).
 # skin: a Minecraft player name whose skin the faction's bots wear (empty: the default skins, a random one each).
+#
+# Optional gear for the top players' techniques (all off unless set; sidestepping arrows and rushing a player who
+# eats or draws a bow need no gear). Each is only as good as the skill:
+#   mace: a mace (e.g. "mace density=3"), with wind-charges: how many - the wind charge and mace smash (skill 0.6+)
+#   spear: a spear (e.g. "netherite_spear") - the charge (0.4+) and the jab from beyond sword reach
+#   water-bucket: true - the water clutch after a fall (0.5+; never in the nether or the Underworld)
+#   blocks: solid blocks and how many (e.g. "cobblestone count=16") - towering up to a target on blocks (0.5+)
+#   healing-potions, strength-potions: how many splash potions (healing II when low, strength I)
+#   totems: how many totems of undying (one goes into the off hand when it gets low)
 
 # how far down a player's reputation must drop for a faction to attack them
 hostile-below: -30
@@ -128,6 +137,15 @@ factions:
       ranged: ''
       pearls: 10
       gapples: 8
+      # the top players' techniques: off until you set them (see the top of this file)
+      mace: ''
+      wind-charges: 0
+      spear: ''
+      water-bucket: false
+      blocks: ''
+      healing-potions: 0
+      strength-potions: 0
+      totems: 0
 
   cindercrest:
     name: Cindercrest
@@ -177,6 +195,15 @@ factions:
       pearls: 8
       gapples: 8
       tnt: 8
+      # the top players' techniques: off until you set them (see the top of this file)
+      mace: ''
+      wind-charges: 0
+      spear: ''
+      water-bucket: false
+      blocks: ''
+      healing-potions: 0
+      strength-potions: 0
+      totems: 0
 
   soul_keepers:
     name: Soul Keepers
@@ -201,3 +228,12 @@ factions:
       ranged: ''
       pearls: 8
       gapples: 8
+      # the top players' techniques: off until you set them (see the top of this file)
+      mace: ''
+      wind-charges: 0
+      spear: ''
+      water-bucket: false
+      blocks: ''
+      healing-potions: 0
+      strength-potions: 0
+      totems: 0

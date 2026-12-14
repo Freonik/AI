@@ -18,9 +18,12 @@ import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
 import org.bukkit.attribute.Attribute;
 import org.bukkit.attribute.AttributeInstance;
+import org.bukkit.block.Block;
 import org.bukkit.command.CommandSender;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.AbstractArrow;
+import org.bukkit.entity.Arrow;
 import org.bukkit.entity.Husk;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.inventory.EntityEquipment;
@@ -29,6 +32,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
 import org.bukkit.scheduler.BukkitTask;
+import org.bukkit.util.Vector;
 
 import java.io.File;
 import java.io.IOException;
@@ -37,8 +41,14 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 public final class AiPlugin extends JavaPlugin {
+
+    /** the techniques /ai move tries out */
+    private static final List<String> MOVES = List.of("smash", "spear", "tower", "potions", "clutch", "dodge", "totem");
+    /** ticks a test fight's bot stays after the fight, to take down what it built */
+    private static final int LINGER = 60;
 
     private Reputation reputation;
     private Profiles profiles;
@@ -110,6 +120,10 @@ public final class AiPlugin extends JavaPlugin {
             bots.factions.forEach(f -> b.suggest(f.id));
             return b.buildFuture();
         };
+        SuggestionProvider<CommandSourceStack> moves = (ctx, b) -> {
+            MOVES.forEach(b::suggest);
+            return b.buildFuture();
+        };
         SuggestionProvider<CommandSourceStack> players = (ctx, b) -> {
             Bukkit.getOnlinePlayers().forEach(p -> b.suggest(p.getName()));
             return b.buildFuture();
@@ -167,7 +181,13 @@ public final class AiPlugin extends JavaPlugin {
                                                 .then(Commands.argument("tx", DoubleArgumentType.doubleArg())
                                                         .then(Commands.argument("ty", DoubleArgumentType.doubleArg())
                                                                 .then(Commands.argument("tz", DoubleArgumentType.doubleArg())
-                                                                        .executes(ctx -> duel(ctx, at(ctx), at(ctx, "tx", "ty", "tz"), true))))))))))
+                                                                        .executes(ctx -> duel(ctx, at(ctx), at(ctx, "tx", "ty", "tz"), true, "Course", b -> { }))))))))))
+                .then(Commands.literal("move").then(Commands.argument("move", StringArgumentType.word()).suggests(moves)
+                        .then(Commands.argument("faction", StringArgumentType.word()).suggests(factions)
+                                .then(Commands.argument("x", DoubleArgumentType.doubleArg())
+                                        .then(Commands.argument("y", DoubleArgumentType.doubleArg())
+                                                .then(Commands.argument("z", DoubleArgumentType.doubleArg())
+                                                        .executes(ctx -> move(ctx, at(ctx)))))))))
                 .then(Commands.literal("rep").then(Commands.argument("player", StringArgumentType.word()).suggests(players)
                         .executes(ctx -> rep(ctx, false))
                         .then(Commands.literal("reset").executes(ctx -> rep(ctx, true)))))
@@ -234,19 +254,21 @@ public final class AiPlugin extends JavaPlugin {
 
     /** A test fight: the faction's bot against a husk in iron armour with an iron sword; the result is logged. */
     private int spar(CommandContext<CommandSourceStack> ctx, Location at) {
-        return duel(ctx, at, at.clone().add(6, 0, 0), false);
+        return duel(ctx, at, at.clone().add(6, 0, 0), false, "Spar", b -> { });
     }
 
     /**
      * The test fight, with the husk at a given place; on a course (/ai course) the husk stands still there (no AI),
      * so the bot has to find its way to it - around walls, through gaps, up steps.
      */
-    private int duel(CommandContext<CommandSourceStack> ctx, Location at, Location huskAt, boolean course) {
+    private int duel(CommandContext<CommandSourceStack> ctx, Location at, Location huskAt, boolean course, String label,
+                     Consumer<Bot> setup) {
         Faction f = faction(ctx);
         if (f == null) {
             return 0;
         }
         Bot b = bots.spawn(f, at);
+        setup.accept(b);
         Husk husk = at.getWorld().spawn(huskAt, Husk.class, h -> {
             EntityEquipment eq = h.getEquipment();
             eq.setHelmet(ItemStack.of(Material.IRON_HELMET));
@@ -260,24 +282,169 @@ public final class AiPlugin extends JavaPlugin {
         });
         b.forced = husk;
         husk.setTarget(b.body);
-        String label = course ? "Course" : "Spar";
         say(ctx, label + ": " + b.name + " against a husk.");
         BukkitTask[] task = new BukkitTask[1];
-        int[] t = {0};
+        int[] t = {0, 0};  // ticks, and the tick it ended
+        String[] result = {null};
         task[0] = Bukkit.getScheduler().runTaskTimer(this, () -> {
             t[0]++;
             if (husk.isValid() && !husk.isDead()) {
                 husk.setTarget(b.body);
             }
             boolean botDown = !b.alive(), huskDown = !husk.isValid() || husk.isDead();
-            if (botDown || huskDown || t[0] >= 1200) {
-                String result = huskDown && !botDown ? "won" : botDown && !huskDown ? "lost" : "no winner";
-                String line = String.format(Locale.ROOT, "%s %s: %s in %d ticks (hits %d, crits %d, missed %d, health %.1f, moved %.1f, apples %d/%d)",
-                        label, f.id, result, t[0], b.hitsDone, b.critsDone, b.missed, botDown ? 0 : b.body.getHealth(),
-                        b.body.getLocation().distance(at), b.applesEaten, b.applesDone);
+            if (result[0] == null && (botDown || huskDown || t[0] >= 1200)) {
+                result[0] = huskDown && !botDown ? "won" : botDown && !huskDown ? "lost" : "no winner";
+                t[1] = t[0];
+                husk.remove();
+            }
+            // after the fight a few seconds to itself: what it put into the world (a tower) it takes down again
+            if (result[0] != null && (botDown || t[0] - t[1] >= LINGER)) {
+                String line = String.format(Locale.ROOT, "%s %s: %s in %d ticks (hits %d, crits %d, missed %d, health %.1f, moved %.1f, apples %d/%d%s, left %d)",
+                        label, f.id, result[0], t[1], b.hitsDone, b.critsDone, b.missed, botDown ? 0 : b.body.getHealth(),
+                        b.body.getLocation().distance(at), b.applesEaten, b.applesDone, b.moves.report(), b.moves.leftInWorld());
                 getLogger().info(line);
                 say(ctx, line);
                 husk.remove();
+                b.body.remove();
+                bots.forget(b);
+                task[0].cancel();
+            }
+        }, 1L, 1L);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /**
+     * A try of one of the techniques ({@link Moves}), the bot of that faction handed the kit for it, the result
+     * logged: smash (a mace and wind charges), spear, tower (16 blocks; the husk stands on a 6-block pillar next to
+     * it) and potions (healing and strength; it starts at 6 health) are test fights against a husk; clutch knocks it
+     * off a 20-block pillar with a water bucket; dodge shoots 6 arrows at it from 21 blocks; totem gives it one and
+     * then a deadly hit.
+     */
+    private int move(CommandContext<CommandSourceStack> ctx, Location at) {
+        String move = StringArgumentType.getString(ctx, "move").toLowerCase(Locale.ROOT);
+        String label = move.substring(0, 1).toUpperCase(Locale.ROOT) + move.substring(1);
+        return switch (move) {
+            case "smash" -> duel(ctx, at, at.clone().add(6, 0, 0), false, label, b -> {
+                b.moves.mace = ItemStack.of(Material.MACE);
+                b.moves.windCharges = 8;
+            });
+            case "spear" -> duel(ctx, at, at.clone().add(10, 0, 0), false, label,
+                    b -> b.moves.spear = ItemStack.of(Material.NETHERITE_SPEAR));
+            case "tower" -> {
+                Location top = at.getBlock().getLocation().add(3, 0, 0);
+                for (int k = 0; k < 6; k++) {
+                    top.getBlock().setType(Material.STONE);
+                    top.add(0, 1, 0);
+                }
+                yield duel(ctx, at, top.add(0.5, 0, 0.5), true, label, b -> b.moves.blocks = ItemStack.of(Material.COBBLESTONE, 16));
+            }
+            case "potions" -> duel(ctx, at, at.clone().add(6, 0, 0), false, label, b -> {
+                b.moves.healing = 2;
+                b.moves.strength = 1;
+                b.body.setHealth(6);
+            });
+            case "clutch" -> clutch(ctx, at);
+            case "dodge" -> dodge(ctx, at);
+            case "totem" -> totem(ctx, at);
+            default -> {
+                say(ctx, "No such move. Moves: " + String.join(", ", MOVES));
+                yield 0;
+            }
+        };
+    }
+
+    /** A bot with a water bucket on a 20-block pillar, knocked off it: the fall, its health and the water after. */
+    private int clutch(CommandContext<CommandSourceStack> ctx, Location at) {
+        Faction f = faction(ctx);
+        if (f == null) {
+            return 0;
+        }
+        Block base = at.getBlock();
+        for (int k = 0; k < 20; k++) {
+            base.getRelative(0, k, 0).setType(Material.STONE);
+        }
+        Location top = base.getLocation().add(0.5, 20, 0.5);
+        Bot b = bots.spawn(f, top);
+        b.moves.water = true;
+        int[] t = {0, 0};  // ticks, and ticks on the ground since it came down
+        BukkitTask[] task = new BukkitTask[1];
+        task[0] = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            t[0]++;
+            if (t[0] <= 6 && b.body.getY() > top.getY() - 1) {  // knocked off the edge
+                b.body.setVelocity(new Vector(0.45, b.body.getVelocity().getY(), 0));
+            }
+            boolean down = b.body.getY() < top.getY() - 5 && (b.body.isOnGround() || b.body.isInWater());
+            t[1] = down ? t[1] + 1 : 0;
+            if (!b.alive() || t[1] >= 40 || t[0] >= 400) {
+                String line = String.format(Locale.ROOT, "Clutch %s: health %.1f, fell %.1f%s, left %d", f.id,
+                        b.alive() ? b.body.getHealth() : 0, top.getY() - b.body.getY(), b.moves.report(), b.moves.leftInWorld());
+                getLogger().info(line);
+                say(ctx, line);
+                b.body.remove();
+                bots.forget(b);
+                task[0].cancel();
+            }
+        }, 1L, 1L);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /** Six arrows shot at a bot standing at peace, from 21 blocks, aimed at its middle with the drop allowed for. */
+    private int dodge(CommandContext<CommandSourceStack> ctx, Location at) {
+        Faction f = faction(ctx);
+        if (f == null) {
+            return 0;
+        }
+        Bot b = bots.spawn(f, at);
+        int[] t = {0, 0, 0};  // ticks, arrows, hits
+        BukkitTask[] task = new BukkitTask[1];
+        task[0] = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            t[0]++;
+            if (b.body.getHealth() < 20) {  // the last arrow got it
+                t[2]++;
+                b.body.setHealth(20);
+            }
+            if (t[0] % 40 == 0 && t[1] < 6) {
+                Location me = b.body.getLocation();
+                Location from = me.clone().add(21, 1.5, 0);
+                // 7 ticks at 3 blocks a tick: aimed 1.3 blocks high for the drop
+                Vector dir = me.clone().add(0, 0.9 + 1.3, 0).toVector().subtract(from.toVector());
+                Arrow a = from.getWorld().spawnArrow(from, dir, 3f, 0f);
+                a.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
+                t[1]++;
+            }
+            if (!b.alive() || t[0] >= 6 * 40 + 40) {
+                String line = String.format(Locale.ROOT, "Dodge %s: hit %d of %d%s", f.id, t[2], t[1], b.moves.report());
+                getLogger().info(line);
+                say(ctx, line);
+                b.body.remove();
+                bots.forget(b);
+                task[0].cancel();
+            }
+        }, 1L, 1L);
+        return Command.SINGLE_SUCCESS;
+    }
+
+    /** A bot with a totem of undying at 4 health, then a deadly hit: does the game save it? */
+    private int totem(CommandContext<CommandSourceStack> ctx, Location at) {
+        Faction f = faction(ctx);
+        if (f == null) {
+            return 0;
+        }
+        Bot b = bots.spawn(f, at);
+        b.moves.totems = 1;
+        b.body.setHealth(4);
+        int[] t = {0};
+        BukkitTask[] task = new BukkitTask[1];
+        task[0] = Bukkit.getScheduler().runTaskTimer(this, () -> {
+            t[0]++;
+            if (t[0] == 20 && b.alive()) {
+                b.body.damage(100);
+            }
+            if (t[0] >= 40) {
+                String line = String.format(Locale.ROOT, "Totem %s: %s, health %.1f%s", f.id,
+                        b.alive() ? "alive" : "dead", b.alive() ? b.body.getHealth() : 0, b.moves.report());
+                getLogger().info(line);
+                say(ctx, line);
                 b.body.remove();
                 bots.forget(b);
                 task[0].cancel();

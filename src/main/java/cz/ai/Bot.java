@@ -50,7 +50,7 @@ import java.util.concurrent.ThreadLocalRandom;
  */
 final class Bot {
 
-    private static final double WALK = 0.2, SPRINT = 0.28;
+    static final double WALK = 0.2, SPRINT = 0.28;
     /** a player using an item (eating, drawing a bow, holding up a shield) moves at a fifth of the speed */
     private static final double USING_ITEM = 0.2;
     /** ticks from a jump (0.42 up) until the body starts falling - the earliest a crit can land */
@@ -61,7 +61,7 @@ final class Bot {
     final Faction faction;
     final Mannequin body;
     final String name;
-    private final Bots bots;
+    final Bots bots;
     private final Location home;
     /** 0-1, how sharp a fighter it is: the faction's skill unless set otherwise (/ai duel) */
     double skill;
@@ -70,6 +70,8 @@ final class Bot {
     private final Navigator nav;
     /** how it passes for a player when at peace */
     final Humanizer human;
+    /** the top players' techniques: mace smash, spear, water clutch, towering, dodging, rushing, potions, totems */
+    final Moves moves;
 
     /** whom it fights right now */
     LivingEntity target;
@@ -78,7 +80,7 @@ final class Bot {
     /** a target set from outside (/ai spar, /ai duel), fought whatever the reputation */
     LivingEntity forced;
 
-    private int attackTicker = 100;  // ticks since the last swing or weapon change (a player's attack strength ticker)
+    int attackTicker = 100;         // ticks since the last swing or weapon change (a player's attack strength ticker)
     private int age;
     private int strafeDir = 1, strafeTimer;
     private int shieldTicks;
@@ -88,7 +90,7 @@ final class Bot {
     private int pearlCooldown, tntCooldown, rangedCooldown;
     private int wtap;                // ticks of backing off after a sprint hit
     private int knocked = -1;        // ticks since knockback threw it (-1: on its feet)
-    private boolean sprinting;
+    boolean sprinting;
     private boolean critPlanned;
     private boolean wantCrit = true; // rolled after each swing: go for a crit with the next one
     private int critLead = JUMP_TO_FALL;
@@ -131,6 +133,7 @@ final class Bot {
         this.lastPos = home.clone();
         this.nav = new Navigator(body);
         this.human = new Humanizer(bots, this);
+        this.moves = new Moves(this);
         this.plan = bots.profiles.tactics.plan(faction.id, Tactics.usable(faction.ranged != null,
                 faction.offhand != null && faction.offhand.getData(DataComponentTypes.BLOCKS_ATTACKS) != null,
                 faction.axe != null, faction.pearls > 0));
@@ -218,6 +221,9 @@ final class Bot {
         }
         if (target != null) {
             look(target);
+        }
+        if (moves.reflexes()) {
+            return;
         }
         if (eatTicks > 0) {
             eat();
@@ -348,7 +354,7 @@ final class Bot {
      * Where it aims: where it saw the target {@link #reaction()} ticks ago, led by the motion it saw then (so a target
      * that changes direction throws a slow bot off longer), plus its aim error.
      */
-    private Location aimPoint(LivingEntity t) {
+    Location aimPoint(LivingEntity t) {
         int late = reaction();
         Vector at = seen(late).at().clone().add(motion(late).multiply(late)).add(new Vector(0, t.getHeight() * 0.8, 0));
         Location eye = body.getEyeLocation();
@@ -379,6 +385,9 @@ final class Bot {
         if (age % 6 == 0) {  // the hand isn't steady: a new aim error now and then (none at skill 1)
             aimYaw = r.nextGaussian() * 4 * (1 - skill);
             aimPitch = r.nextGaussian() * 2 * (1 - skill);
+        }
+        if (moves.fight(t, d)) {
+            return;
         }
 
         // golden apple when it gets low and has a moment (not again while the last one still heals)
@@ -481,7 +490,7 @@ final class Bot {
     }
 
     /** Moves as it wants - unless knockback is carrying it, when it only steers in the air like a player. */
-    private void steer(Vector want, double speed) {
+    void steer(Vector want, double speed) {
         if (knocked < 0) {
             move(want, speed, true);
         } else if (want.lengthSquared() > 1e-6) {
@@ -495,8 +504,8 @@ final class Bot {
      * times as often as usual (the tactic).
      */
     private void shield(double d, Glimpse late, Profiles.Profile p, ThreadLocalRandom r, double more) {
-        if (faction.offhand == null || faction.offhand.getData(DataComponentTypes.BLOCKS_ATTACKS) == null) {
-            return;
+        if (body.getEquipment().getItemInOffHand().getData(DataComponentTypes.BLOCKS_ATTACKS) == null) {
+            return;  // no shield in the off hand (none, or a totem there now)
         }
         if (shieldCooldown > 0) {
             lowerShield();
@@ -518,11 +527,12 @@ final class Bot {
 
     /**
      * A swing at the target, as a player's attack: it lands only if the crosshair is on the target's hitbox within
-     * reach; a miss still uses up the charge. Damage: the weapon's attack damage scaled by the charge, the enchantment
-     * bonus, x1.5 on a crit (falling, not sprinting...). The damage call gives the hit's own knockback (0.4); a
+     * reach; a miss still uses up the charge. Damage: the weapon's attack damage scaled by the charge plus a mace's
+     * smash bonus after a fall ({@link Moves#smashBonus}), x1.5 on a crit (falling, not sprinting...), plus the
+     * enchantment bonus. The damage call gives the hit's own knockback (0.4); a
      * charged sprint hit and the knockback enchantment add theirs on top, in the direction it faces.
      */
-    private void swing(LivingEntity t) {
+    void swing(LivingEntity t) {
         body.swingMainHand();
         float scale = charge(0.5f);
         boolean full = scale > 0.9f;
@@ -539,7 +549,8 @@ final class Bot {
             return;
         }
         Profiles.Profile p = t instanceof Player pl ? bots.profiles.of(pl.getUniqueId()) : null;
-        double dmg = attackDamage(held, body) * (0.2 + scale * scale * 0.8);
+        double smash = Moves.smashBonus(held, body);
+        double dmg = attackDamage(held, body) * (0.2 + scale * scale * 0.8) + smash;
         if (crit) {
             dmg *= 1.5;
             critsDone++;
@@ -547,9 +558,13 @@ final class Bot {
         dmg += enchantBonus(held, t.getType()) * scale;
         boolean blocked = blocking(t);
         double health = t.getHealth(), absorption = t.getAbsorptionAmount();
-        DamageSource src = DamageSource.builder(DamageType.MOB_ATTACK).withCausingEntity(body).withDirectEntity(body).build();
+        DamageSource src = DamageSource.builder(smash > 0 ? DamageType.MACE_SMASH : DamageType.MOB_ATTACK)
+                .withCausingEntity(body).withDirectEntity(body).build();
         t.damage(dmg, src);
         boolean hurt = t.isDead() || t.getHealth() < health || t.getAbsorptionAmount() < absorption;
+        if (hurt && smash > 0) {
+            moves.smashed(t, dmg);
+        }
         if (hurt) {
             double extra = level(held, Enchantment.KNOCKBACK) + (sprintHit ? 1 : 0);
             if (extra > 0) {
@@ -842,7 +857,7 @@ final class Bot {
         return target == null || target.getY() >= body.getY() - 1;
     }
 
-    private void face(Location at, double maxTurn) {
+    void face(Location at, double maxTurn) {
         Location me = body.getEyeLocation();
         Vector to = at.toVector().subtract(me.toVector());
         float yaw = (float) Math.toDegrees(Math.atan2(-to.getX(), to.getZ()));
@@ -863,7 +878,7 @@ final class Bot {
     }
 
     /** Is the target's hitbox within its reach (would a player click now)? */
-    private boolean inReach(LivingEntity t) {
+    boolean inReach(LivingEntity t) {
         Vector eye = body.getEyeLocation().toVector();
         BoundingBox bb = t.getBoundingBox();
         double x = Math.max(bb.getMinX(), Math.min(eye.getX(), bb.getMaxX()));
@@ -885,7 +900,7 @@ final class Bot {
         return Math.hypot(l.getX() - me.getX(), l.getZ() - me.getZ());
     }
 
-    private void lowerShield() {
+    void lowerShield() {
         if (shieldTicks > 0 || body.isHandRaised()) {
             shieldTicks = 0;
             body.clearActiveItem();
@@ -893,7 +908,7 @@ final class Bot {
     }
 
     /** Puts an item in the main hand; like a player's, a new item starts its attack charge from zero. */
-    private void setHeld(ItemStack item) {
+    void setHeld(ItemStack item) {
         if (item == null) {
             return;
         }
@@ -906,7 +921,7 @@ final class Bot {
     }
 
     /** Ticks until its swing is fully charged. */
-    private int ticksToCharge() {
+    int ticksToCharge() {
         return Math.max(0, cooldownTicks(held) - attackTicker);
     }
 

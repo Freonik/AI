@@ -1,5 +1,6 @@
 package cz.ai;
 
+import io.papermc.paper.datacomponent.DataComponentTypes;
 import io.papermc.paper.registry.RegistryAccess;
 import io.papermc.paper.registry.RegistryKey;
 import net.kyori.adventure.text.format.TextColor;
@@ -18,6 +19,7 @@ import org.bukkit.inventory.meta.trim.TrimPattern;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Predicate;
 import java.util.logging.Logger;
 
 /** One faction from the config: who its bots are, where they live, what they wear and how they fight. */
@@ -54,6 +56,10 @@ final class Faction {
     final boolean huntsCriminals;
     final ItemStack helmet, chestplate, leggings, boots, weapon, offhand, axe, ranged;
     final int pearls, gapples, tnt;
+    /** optional gear for the techniques in {@link Moves}; none unless the config gives it */
+    final ItemStack mace, spear, blocks;
+    final int windCharges, healingPotions, strengthPotions, totems;
+    final boolean waterBucket;
 
     private Faction(String id, ConfigurationSection c, Logger log) {
         this.id = id;
@@ -97,6 +103,23 @@ final class Faction {
         this.pearls = g == null ? 0 : g.getInt("pearls", 0);
         this.gapples = g == null ? 0 : g.getInt("gapples", 0);
         this.tnt = g == null ? 0 : g.getInt("tnt", 0);
+        this.mace = only(item(g, "mace", log), "mace", i -> i.getType() == Material.MACE, log);
+        this.spear = only(item(g, "spear", log), "spear", i -> i.hasData(DataComponentTypes.KINETIC_WEAPON), log);
+        this.blocks = only(item(g, "blocks", log), "blocks", i -> i.getType().isBlock() && i.getType().isSolid(), log);
+        this.windCharges = g == null ? 0 : Math.max(0, g.getInt("wind-charges", 0));
+        this.healingPotions = g == null ? 0 : Math.max(0, g.getInt("healing-potions", 0));
+        this.strengthPotions = g == null ? 0 : Math.max(0, g.getInt("strength-potions", 0));
+        this.totems = g == null ? 0 : Math.max(0, g.getInt("totems", 0));
+        this.waterBucket = g != null && g.getBoolean("water-bucket", false);
+    }
+
+    /** The item if it is of the kind the key wants (a mace, a spear, solid blocks), else none and a warning. */
+    private ItemStack only(ItemStack item, String key, Predicate<ItemStack> kind, Logger log) {
+        if (item != null && !kind.test(item)) {
+            log.warning("Faction " + id + ": " + item.getType().name().toLowerCase(Locale.ROOT) + " can't be its " + key);
+            return null;
+        }
+        return item;
     }
 
     static List<Faction> load(ConfigurationSection root, Logger log) {
