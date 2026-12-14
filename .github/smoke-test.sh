@@ -3,9 +3,9 @@
 # spawn, each faction's bot wins a test fight (/ai spar) against a husk in iron armour, a skill-1.0 bot beats a
 # skill-0.6 bot with the same gear in most duels (/ai duel), and bots find their way through an obstacle course
 # (/ai course) to a husk standing still behind walls, a fence and two steps, and the top players' techniques work
-# (/ai move: mace smash, spear, towering, potions, water clutch, dodging arrows, totem). Also the data files (a broken one is
-# kept aside, scores survive a restart), /ai reload (a broken config.yml is refused, bots stay) and player lookups
-# that don't block.
+# (/ai move: mace smash, spear, towering, potions, water clutch, dodging arrows, totem). Also the data files (a broken
+# one is kept aside, scores and learnt tactics survive a restart), /ai reload (a broken config.yml is refused, bots
+# stay) and player lookups that don't block.
 set -euo pipefail
 
 MC_VERSION="${MC_VERSION:-26.3}"
@@ -24,6 +24,9 @@ curl -fsSL -o "$ROOT/paper.jar" "$URL"
 mkdir -p "$ROOT/plugins/AI"
 printf '00000000-0000-0000-0000-000000000001:\n  law: -50.0\n' > "$ROOT/plugins/AI/reputation.yml"
 printf 'x: [unclosed\n\tbroken: : :\n' > "$ROOT/plugins/AI/profiles.yml"
+# learnt tactics to keep (one belief of the law about that player) and one that makes no sense (more score than windows)
+printf 'law:\n  00000000-0000-0000-0000-000000000001:\n    axe: [2.0, 1.5, 1.25]\n    melee: [1.0, 2.0, 0.5]\n' \
+  > "$ROOT/plugins/AI/tactics.yml"
 
 cd "$ROOT"
 echo "eula=true" > eula.txt
@@ -250,6 +253,8 @@ grep -qE '^  law: -(4[0-9]|50)\.[0-9]' plugins/AI/reputation.yml \
   || fail "the saved reputation didn't survive: $(cat plugins/AI/reputation.yml)"
 grep -q '00000000-0000-0000-0000-000000000001' plugins/AI/reputation.yml || fail "reputation.yml lost the player"
 [ -f plugins/AI/profiles.yml ] || fail "profiles.yml wasn't written on shutdown"
+grep -q '1\.25' plugins/AI/tactics.yml || fail "the saved tactics didn't survive: $(cat plugins/AI/tactics.yml)"
+grep -q 'melee' plugins/AI/tactics.yml && fail "a nonsense tactic belief was kept: $(cat plugins/AI/tactics.yml)"
 ls plugins/AI/*.tmp >/dev/null 2>&1 && fail "a temporary data file was left behind"
 
 # the expected complaints about the broken files above aren't errors
