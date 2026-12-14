@@ -44,6 +44,7 @@ final class Bot {
     final String name;
     private final Bots bots;
     private final Location home;
+    private final Navigator nav;
 
     /** whom it fights right now */
     LivingEntity target;
@@ -85,6 +86,7 @@ final class Bot {
         this.tnt = faction.tnt;
         this.held = Faction.copy(faction.weapon);
         this.lastPos = home.clone();
+        this.nav = new Navigator(body);
     }
 
     boolean alive() {
@@ -170,9 +172,14 @@ final class Bot {
             move(new Vector(), 0, false);
             return;
         }
-        Location aim = body.getLocation().add(to);
-        face(aim.add(0, body.getEyeHeight(), 0), 12);
-        move(to, WALK * 0.8, true);
+        Vector wp = nav.waypoint(wander.toLocation(world()));
+        if (wp == null) {  // no way there: somewhere else next time
+            wanderTimer = 0;
+            move(new Vector(), 0, false);
+            return;
+        }
+        face(wp.toLocation(world()).add(0, body.getEyeHeight(), 0), 12);
+        nav.steer(wp, WALK * 0.8);
     }
 
     // ------------------------------------------------------------------ war
@@ -207,6 +214,10 @@ final class Bot {
         // TNT for the chaotic ones
         if (faction.style == Faction.Style.CHAOS && tnt > 0 && tntCooldown == 0 && d > 3 && d < 9 && r.nextDouble() < 0.05) {
             throwTnt(t);
+        }
+
+        if (navigate(t, d)) {
+            return;
         }
 
         // ranged: archers at a distance, others now and then against someone out of reach
@@ -474,6 +485,32 @@ final class Bot {
     }
 
     // ------------------------------------------------------------------ the body
+
+    /**
+     * Out of the fight's range - out of sight, more than 6 blocks away or on another level - it walks the
+     * Navigator's path to the target (an archer with the target in sight and in range shoots instead). False when it
+     * fights from where it is: in reach, drawing a bow, or with no way there.
+     */
+    private boolean navigate(LivingEntity t, double d) {
+        if (drawTicks > 0 || inReach(t)) {
+            return false;
+        }
+        boolean seen = body.hasLineOfSight(t);
+        boolean close = seen && d < 6 && Math.abs(t.getY() - body.getY()) < 1.5;
+        boolean shooting = seen && faction.style == Faction.Style.ARCHER && faction.ranged != null && d > 7;
+        if (close || shooting) {
+            return false;
+        }
+        Vector wp = nav.waypoint(t.getLocation());
+        if (wp == null) {
+            return false;
+        }
+        lowerShield();
+        sprinting = true;
+        face(wp.toLocation(world()).add(0, body.getEyeHeight(), 0), 30);
+        nav.steer(wp, SPRINT);
+        return true;
+    }
 
     private void move(Vector want, double speed, boolean jump) {
         Vector v = body.getVelocity();
