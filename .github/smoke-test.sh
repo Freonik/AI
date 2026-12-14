@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Starts a real Paper server (flat world) with the freshly built AI.jar and checks it: the factions load, bots
 # spawn, each faction's bot wins a test fight (/ai spar) against a husk in iron armour, and a skill-1.0 bot beats a
-# skill-0.6 bot with the same gear in most duels (/ai duel).
+# skill-0.6 bot with the same gear in most duels (/ai duel). Also the data files (a broken one is kept aside, scores
+# survive a restart), /ai reload (a broken config.yml is refused, bots stay) and player lookups that don't block.
 set -euo pipefail
 
 MC_VERSION="${MC_VERSION:-26.3}"
@@ -14,6 +15,11 @@ URL=$(curl -fsSL "https://fill.papermc.io/v3/projects/paper/versions/$MC_VERSION
         | jq -r '.downloads."server:default".url // empty')
 [ -n "$URL" ] || { echo "::error::No Paper build found for $MC_VERSION"; exit 1; }
 curl -fsSL -o "$ROOT/paper.jar" "$URL"
+
+# a reputation to keep, and a broken profiles.yml that must be kept aside, not overwritten
+mkdir -p "$ROOT/plugins/AI"
+printf '00000000-0000-0000-0000-000000000001:\n  law: -50.0\n' > "$ROOT/plugins/AI/reputation.yml"
+printf 'x: [unclosed\n\tbroken: : :\n' > "$ROOT/plugins/AI/profiles.yml"
 
 cd "$ROOT"
 echo "eula=true" > eula.txt
@@ -46,6 +52,8 @@ cmd() { echo "$1" >&3; }
 if wait_for 'Done (' 600; then
   grep -q 'Factions: law (3), royal_army (3), null (3), cindercrest (3), clown_army (3), soul_keepers (3)' "$LOG" \
     || fail "the factions didn't all load"
+  grep -q "Couldn't read profiles.yml" "$LOG" || fail "the broken profiles.yml wasn't reported"
+  ls plugins/AI/profiles.yml.broken-* >/dev/null 2>&1 || fail "the broken profiles.yml wasn't kept aside"
   # every faction's bot against a husk, side by side
   i=0
   for f in law royal_army null cindercrest clown_army soul_keepers; do
@@ -95,12 +103,24 @@ if wait_for 'Done (' 600; then
   if grep -oE 'apples [0-9]+/[0-9]+( [0-9]+/[0-9]+)?' "$LOG" | grep -oE '[0-9]+/[0-9]+' | awk -F/ '$1 != $2 {bad=1} END {exit !bad}'; then
     fail "a golden apple was eaten without its effects"
   fi
-  # a bot of each faction, then the list
+  # a bot of each faction; a broken config.yml is refused, a good one reloaded, and the bots stay
   for f in law null soul_keepers; do cmd "ai spawn $f 0 -60 0"; done
   sleep 3
+  cp plugins/AI/config.yml config.yml.good
+  printf '\tbroken: [\n' >> plugins/AI/config.yml
+  cmd "ai reload"
+  wait_for 'Reload refused, config.yml is broken' 20 || fail "/ai reload took a broken config.yml"
+  cp config.yml.good plugins/AI/config.yml
+  cmd "ai reload"
+  wait_for 'Reloaded: 6 factions' 20 || fail "/ai reload didn't reload the six factions"
   cmd "ai list"
   wait_for 'Bots: ' 20 || fail "/ai list didn't answer"
-  grep -oE 'Bots: [0-9]+' "$LOG" | tail -1
+  bots=$(grep -oE 'Bots: [0-9]+' "$LOG" | tail -1)
+  echo "$bots"
+  [ "$bots" = "Bots: 3" ] || fail "expected the 3 bots to stay after /ai reload, got $bots"
+  # an unknown player: an answer, no lookup at Mojang, no error
+  cmd "ai rep NobodyHere"
+  wait_for 'No player called NobodyHere has played here' 20 || fail "/ai rep of an unknown player didn't answer"
 else
   fail "the server didn't start"
 fi
@@ -108,7 +128,16 @@ cmd "stop"
 for _ in $(seq 1 60); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done
 kill -9 "$PID" 2>/dev/null || true
 
-if grep -nE 'Exception|Error' "$LOG" | grep -iE 'cz\.ai|\[AI\]' ; then
+# the data files: written whole on the way down, the old score still there (recovering towards 0), no leftovers
+grep -qE '^  law: -(4[0-9]|50)\.[0-9]' plugins/AI/reputation.yml \
+  || fail "the saved reputation didn't survive: $(cat plugins/AI/reputation.yml)"
+grep -q '00000000-0000-0000-0000-000000000001' plugins/AI/reputation.yml || fail "reputation.yml lost the player"
+[ -f plugins/AI/profiles.yml ] || fail "profiles.yml wasn't written on shutdown"
+ls plugins/AI/*.tmp >/dev/null 2>&1 && fail "a temporary data file was left behind"
+
+# the expected complaints about the broken files above aren't errors
+if grep -nE 'Exception|Error' "$LOG" | grep -v "Couldn't read profiles.yml\|Reload refused\|config.yml is broken" \
+    | grep -iE 'cz\.ai|\[AI\]' ; then
   fail "errors from the plugin in the log"
 fi
 grep -n '\[AI\]' "$LOG" | head -60 || true

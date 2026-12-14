@@ -17,6 +17,8 @@ import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.World;
 import org.bukkit.command.CommandSender;
+import org.bukkit.configuration.InvalidConfigurationException;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Husk;
 import org.bukkit.inventory.EntityEquipment;
 import org.bukkit.inventory.ItemStack;
@@ -24,6 +26,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
 import java.io.File;
+import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -33,6 +36,7 @@ public final class AiPlugin extends JavaPlugin {
     private Reputation reputation;
     private Profiles profiles;
     private Bots bots;
+    private Rules rules;
 
     @Override
     public void onEnable() {
@@ -40,8 +44,9 @@ public final class AiPlugin extends JavaPlugin {
         reputation = new Reputation(new File(getDataFolder(), "reputation.yml"), getLogger());
         profiles = new Profiles(new File(getDataFolder(), "profiles.yml"), getLogger());
         bots = new Bots(this, reputation, profiles);
+        rules = new Rules(this, bots);
         readConfig();
-        getServer().getPluginManager().registerEvents(new Rules(this, bots), this);
+        getServer().getPluginManager().registerEvents(rules, this);
         getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event ->
                 event.registrar().register(command().build(), "The faction bots", List.of()));
         Bukkit.getScheduler().runTask(this, bots::start);
@@ -53,20 +58,36 @@ public final class AiPlugin extends JavaPlugin {
         if (bots != null) {
             bots.clear();
         }
+        // right now: a disabled plugin can't start tasks
         if (reputation != null) {
-            reputation.save();
+            reputation.save(this, false);
         }
         if (profiles != null) {
-            profiles.save();
+            profiles.save(this, false);
         }
     }
 
+    /**
+     * (Re)reads config.yml. The bots, reputations and profiles stay; bots already out keep the gear they came with,
+     * new ones come as the config says.
+     */
     private void readConfig() {
         reloadConfig();
         reputation.hostileBelow = getConfig().getDouble("hostile-below", -30);
         reputation.criminalBelow = getConfig().getDouble("criminal-below", -100);
         reputation.recovery = getConfig().getDouble("recovery-per-minute", 1);
-        bots.factions = Faction.load(getConfig().getConfigurationSection("factions"), getLogger());
+        bots.factions = List.copyOf(Faction.load(getConfig().getConfigurationSection("factions"), getLogger()));
+        rules.read(getConfig());
+    }
+
+    /** Why config.yml can't be read, or null if it can (a broken file would otherwise load as no factions at all). */
+    private String configProblem() {
+        try {
+            new YamlConfiguration().load(new File(getDataFolder(), "config.yml"));
+            return null;
+        } catch (IOException | InvalidConfigurationException e) {
+            return e.getMessage();
+        }
     }
 
     // ------------------------------------------------------------------ /ai
@@ -84,6 +105,12 @@ public final class AiPlugin extends JavaPlugin {
                 .requires(s -> s.getSender().hasPermission("ai.admin"))
                 .then(Commands.literal("list").executes(this::list))
                 .then(Commands.literal("reload").executes(ctx -> {
+                    String problem = configProblem();
+                    if (problem != null) {
+                        say(ctx, "config.yml is broken, nothing reloaded: " + problem);
+                        getLogger().warning("Reload refused, config.yml is broken: " + problem);
+                        return 0;
+                    }
                     readConfig();
                     say(ctx, "Reloaded: " + bots.factions.size() + " factions.");
                     return Command.SINGLE_SUCCESS;
@@ -259,13 +286,27 @@ public final class AiPlugin extends JavaPlugin {
         return Command.SINGLE_SUCCESS;
     }
 
-    @SuppressWarnings("deprecation")
+    /**
+     * The player of that name if the server knows them (online or played here before), else null and a message. Never
+     * asks Mojang: that would block the server thread.
+     */
     private static OfflinePlayer player(CommandContext<CommandSourceStack> ctx) {
-        return Bukkit.getOfflinePlayer(StringArgumentType.getString(ctx, "player"));
+        String name = StringArgumentType.getString(ctx, "player");
+        OfflinePlayer p = Bukkit.getPlayerExact(name);
+        if (p == null) {
+            p = Bukkit.getOfflinePlayerIfCached(name);
+        }
+        if (p == null) {
+            say(ctx, "No player called " + name + " has played here.");
+        }
+        return p;
     }
 
     private int rep(CommandContext<CommandSourceStack> ctx, boolean reset) {
         OfflinePlayer p = player(ctx);
+        if (p == null) {
+            return 0;
+        }
         UUID id = p.getUniqueId();
         if (reset) {
             reputation.reset(id);
@@ -284,6 +325,9 @@ public final class AiPlugin extends JavaPlugin {
 
     private int profile(CommandContext<CommandSourceStack> ctx) {
         OfflinePlayer p = player(ctx);
+        if (p == null) {
+            return 0;
+        }
         if (!profiles.has(p.getUniqueId())) {
             say(ctx, "No fights with " + p.getName() + " yet.");
             return Command.SINGLE_SUCCESS;
