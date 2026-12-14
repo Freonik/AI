@@ -44,3 +44,33 @@ jobs:
             --title "AI ${VERSION} (build ${GITHUB_RUN_NUMBER})" \
             --notes "AI ${VERSION} for Paper 26.3 (Java 25). Put AI.jar into plugins/ and restart. Built from ${GITHUB_SHA::7}." \
             --target "$GITHUB_SHA" --latest
+
+  player-test:
+    # A scripted player (mineflayer, via ViaVersion + ViaBackwards on the test server) against the bots: what the
+    # husk spar can't test - reputation (first hit, cheese, insults), the learnt profiles, who attacks whom.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build plugin
+        run: mvn -B -q package
+
+      - name: Real Paper 26.3 server with a real player
+        run: MC_VERSION=26.3 bash .github/player-test/run.sh
+
+      - name: Upload console
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: player-test-console
+          path: target/player-test/console.log

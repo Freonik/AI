@@ -1,0 +1,9 @@
+{
+  "name": "ai-player-test",
+  "private": true,
+  "description": "A scripted player against the AI plugin's bots on a real Paper server (CI only)",
+  "dependencies": {
+    "mineflayer": "4.39.1",
+    "vec3": "0.1.10"
+  }
+}
