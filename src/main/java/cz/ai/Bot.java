@@ -488,16 +488,17 @@ final class Bot {
 
     /**
      * Out of the fight's range - out of sight, more than 6 blocks away or on another level - it walks the
-     * Navigator's path to the target (an archer with the target in sight and in range shoots instead). False when it
-     * fights from where it is: in reach, drawing a bow, or with no way there.
+     * Navigator's path to the target (an archer with the target in sight, in range and on its level shoots instead;
+     * one below the target first gets up there). False when it fights from where it is: in reach, drawing a bow, or
+     * with no way there.
      */
     private boolean navigate(LivingEntity t, double d) {
         if (drawTicks > 0 || inReach(t)) {
             return false;
         }
-        boolean seen = body.hasLineOfSight(t);
-        boolean close = seen && d < 6 && Math.abs(t.getY() - body.getY()) < 1.5;
-        boolean shooting = seen && faction.style == Faction.Style.ARCHER && faction.ranged != null && d > 7;
+        boolean seen = body.hasLineOfSight(t), level = Math.abs(t.getY() - body.getY()) < 1.5;
+        boolean close = seen && level && d < 6;
+        boolean shooting = seen && level && faction.style == Faction.Style.ARCHER && faction.ranged != null && d > 7;
         if (close || shooting) {
             return false;
         }
