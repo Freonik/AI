@@ -203,14 +203,15 @@ if wait_for 'Done (' 600; then
     || fail "the totem of undying didn't save the bot: $line"
   # golden apples under fire (/ai eat): one bite left alone, the others disturbed - another item in hand, the use
   # cleared, a totem into the off hand, knockback, a pearl landing, a whole bite where the server doesn't tick the
-  # body (a loaded chunk next to the force-loaded ones). A bite cut short uses no apple; a finished one gives its effects.
+  # body (a loaded chunk next to the force-loaded ones). As a player's, hits and pearls don't stop a bite; a bite cut
+  # short uses no apple; a finished one gives its effects.
   cmd "forceload add -16 484 16 516"
   sleep 3
   cmd "ai eat law 0.5 -60 500.5"
   if wait_for "Eat law: " 60; then
     line=$(grep -o "Eat law: .*" "$LOG" | tail -1)
     echo "::notice::$line"
-    for want in "still eaten" "switch kept" "cleared kept" "totem eaten" "frozen kept"; do
+    for want in "still eaten" "switch kept" "cleared kept" "totem eaten" "knockback eaten" "pearl eaten" "frozen kept"; do
       echo "$line" | grep -q "$want" || fail "golden apples: no $want ($line)"
     done
     echo "$line" | grep -qE 'wrong|untested|died' && fail "golden apples: a bite went wrong ($line)"
