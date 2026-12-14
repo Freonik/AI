@@ -104,7 +104,7 @@ final class Bot {
     private int seenCount;
 
     /** for /ai spar and /ai duel */
-    int hitsDone, critsDone, missed, ticksFighting, applesStarted, applesEaten;
+    int hitsDone, critsDone, missed, ticksFighting, applesDone, applesEaten;
 
     Bot(Bots bots, Faction faction, Mannequin body, String name) {
         this.bots = bots;
@@ -615,7 +615,6 @@ final class Bot {
         drawTicks = 0;
         sprinting = false;
         gapples--;
-        applesStarted++;
         eatTicks = 40;  // a safety limit; eating takes 32 ticks
         setHeld(ItemStack.of(Material.GOLDEN_APPLE));
         body.startUsingItem(EquipmentSlot.HAND);
@@ -633,6 +632,7 @@ final class Bot {
         if (!body.hasActiveItem() || eatTicks == 0) {  // eaten (or interrupted)
             eatTicks = 0;
             body.clearActiveItem();
+            applesDone++;
             if (body.hasPotionEffect(PotionEffectType.ABSORPTION)) {
                 applesEaten++;
             }

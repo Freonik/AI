@@ -231,7 +231,7 @@ public final class AiPlugin extends JavaPlugin {
                 String result = huskDown && !botDown ? "won" : botDown && !huskDown ? "lost" : "no winner";
                 String line = String.format(Locale.ROOT, "Spar %s: %s in %d ticks (hits %d, crits %d, missed %d, health %.1f, moved %.1f, apples %d/%d)",
                         f.id, result, t[0], b.hitsDone, b.critsDone, b.missed, botDown ? 0 : b.body.getHealth(),
-                        b.body.getLocation().distance(at), b.applesEaten, b.applesStarted);
+                        b.body.getLocation().distance(at), b.applesEaten, b.applesDone);
                 getLogger().info(line);
                 say(ctx, line);
                 husk.remove();
@@ -273,7 +273,7 @@ public final class AiPlugin extends JavaPlugin {
                         "%s: %s won in %d ticks (hits %d/%d, crits %d/%d, missed %d/%d, health %.1f/%.1f, apples %d/%d %d/%d)",
                         name, winner, t[0], a.hitsDone, b.hitsDone, a.critsDone, b.critsDone, a.missed, b.missed,
                         aDown ? 0 : a.body.getHealth(), bDown ? 0 : b.body.getHealth(),
-                        a.applesEaten, a.applesStarted, b.applesEaten, b.applesStarted);
+                        a.applesEaten, a.applesDone, b.applesEaten, b.applesDone);
                 getLogger().info(line);
                 say(ctx, line);
                 for (Bot x : List.of(a, b)) {
