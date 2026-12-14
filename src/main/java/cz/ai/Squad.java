@@ -46,6 +46,8 @@ final class Squad {
     private static final double RALLY = 13, JOIN = 48, RAID = 80;
     /** blocks: how close mates stand at most, how far a hurt one steps out before it eats; the health that is hurt */
     private static final double SPACING = 2.0, STEP_OUT = 8, LOW = 8;
+    /** radians a flanker may be off its place and still fight from where it is (drifting there) */
+    private static final double FAR_OFF = 1.0;
 
     /** One bot in an engagement. */
     private static final class Member {
@@ -370,11 +372,11 @@ final class Squad {
         if (m.role == Role.FLANK && e.main != null) {
             double now = bearing(at, me), off = wrap(place(e, m, at) - now);
             Vector round = new Vector(-Math.sin(now), 0, Math.cos(now)).multiply(Math.signum(off));
-            if (Math.abs(off) > 0.45) {
-                double out = Math.max(-0.8, Math.min(0.8, (bot.reach + 1 - horizontal(me, at)) * 0.6));
+            if (Math.abs(off) > FAR_OFF) {
+                double out = Math.max(-0.8, Math.min(0.8, (bot.reach + 0.8 - horizontal(me, at)) * 0.6));
                 w = round.add(new Vector(Math.cos(now), 0, Math.sin(now)).multiply(out));
             } else {
-                w.add(round.multiply(Math.abs(off) / 0.45 * 0.4));
+                w.add(round.multiply(Math.abs(off) / FAR_OFF * 0.5));
             }
         }
         for (Bot o : e.members.keySet()) {

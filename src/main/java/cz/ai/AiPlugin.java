@@ -33,6 +33,7 @@ import org.bukkit.scheduler.BukkitTask;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -318,7 +319,9 @@ public final class AiPlugin extends JavaPlugin {
                     squadDone[0] = t[0];
                     squadHusk.remove();
                 } else {
-                    squadHusk.setTarget(up.getFirst().body);
+                    Location h = squadHusk.getLocation();  // the husk goes for the nearest of them
+                    squadHusk.setTarget(up.stream().min(Comparator.comparingDouble(
+                            b -> b.body.getLocation().distanceSquared(h))).orElseThrow().body);
                     double s = spread(squadHusk, up);
                     if (s >= 0) {
                         spread.add(s);
@@ -340,10 +343,10 @@ public final class AiPlugin extends JavaPlugin {
                 double median = sorted.isEmpty() ? 0 : sorted.get(sorted.size() / 2);
                 long wide = sorted.stream().filter(a -> a >= 90).count();
                 String line = String.format(Locale.ROOT,
-                        "Drill %s: squad %s in %d ticks, solo %s in %d ticks; spread median %.0f degrees, 90 or more %.0f%% of %d ticks (hits %d/%d, crits %d/%d)",
+                        "Drill %s: squad %s in %d ticks, solo %s in %d ticks; spread median %.0f degrees, 90 or more %.0f%% of %d ticks (hits %s/%d, crits %d/%d)",
                         f.id, squadResult[0], squadDone[0], soloResult[0], soloDone[0], median,
                         sorted.isEmpty() ? 0 : 100.0 * wide / sorted.size(), sorted.size(),
-                        squad.stream().mapToInt(b -> b.hitsDone).sum(), solo.hitsDone,
+                        String.join("+", squad.stream().map(b -> String.valueOf(b.hitsDone)).toList()), solo.hitsDone,
                         squad.stream().mapToInt(b -> b.critsDone).sum(), solo.critsDone);
                 getLogger().info(line);
                 say(ctx, line);
