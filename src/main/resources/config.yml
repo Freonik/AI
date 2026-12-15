@@ -93,7 +93,7 @@ factions:
   royal_army:
     name: Royal Army
     color: '#d4af37'
-    territory: { world: overworld, from: 10000, to: 27000 }
+    territory: { world: overworld, from: 10000, to: 100000 }
     members: 3
     names: [Royal Guard, Royal Soldier, Royal Archer, Royal Volunteer]
     skin: ''
@@ -117,7 +117,7 @@ factions:
   null:
     name: NULL
     color: '#7a7a7a'
-    territory: { world: overworld, from: 27000, to: 100000000 }
+    territory: { world: overworld, from: 100000, to: 100000000 }
     members: 3
     names: [NULL Raider, NULL Purger, NULL Warlord]
     skin: ''
